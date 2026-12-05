@@ -7,7 +7,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { load } from 'cheerio';
 import { findChrome, type Config } from './config.js';
 import { ForumError } from './errors.js';
-import { identifyAccess, isAdvancedSearchForm, type AccessState } from './forum-parser.js';
+import { identifyAccess, identifyAuthentication, isAdvancedSearchForm, type AccessState, type AuthenticationEvidence } from './forum-parser.js';
 import { FORUM_HOME, forumUrl, publicUrl } from './urls.js';
 import { downloadInChrome, attachmentUrl } from './download.js';
 import { readInBrowser } from './browser-read.js';
@@ -22,6 +22,7 @@ export interface PageSnapshot {
   fetchedAt: string;
   fromCache: boolean;
   transport?: 'navigation' | 'existing_document' | 'browser_fetch';
+  cloudflareChallenge?: boolean;
 }
 export interface SessionStatus {
   state: 'not_started' | 'ready' | 'challenge' | 'login_required' | 'rate_limited' | 'unavailable';
@@ -36,7 +37,9 @@ export interface SessionStatus {
   browserEngine?: Config['browserEngine'];
   reusedBrowser?: boolean;
   cookies?: CookieSummary | { available: false };
-  authenticatedFrom?: 'page_logout_link';
+  authenticationState?: AuthenticationEvidence['state'];
+  authenticationSource?: AuthenticationEvidence['source'];
+  authenticatedFrom?: AuthenticationEvidence['source'];
 }
 
 interface CacheEntry { snapshot: PageSnapshot; expiresAt: number }
@@ -54,6 +57,7 @@ export class BrowserSession {
   private retryAfter = 0;
   private cache = new Map<string, CacheEntry>();
   private lastStatus = 200;
+  private lastCloudflareChallenge = false;
   private pendingChallengeUrl?: string;
   private explicitDownload = false;
   private reusedBrowser = false;
@@ -108,6 +112,8 @@ export class BrowserSession {
     if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
     if (this.page && !this.page.isClosed() && this.browser?.isConnected()) return this.page;
     if (!this.ownsLock) await this.lock();
+    this.lastStatus = 200;
+    this.lastCloudflareChallenge = false;
     try {
       if (this.config.browserEngine === 'camoufox') {
         this.context = await launchCamoufox(this.config);
@@ -158,6 +164,7 @@ export class BrowserSession {
       this.pageResponseListener = response => {
         if (response.request().isNavigationRequest() && response.frame() === connectedPage.mainFrame()) {
           this.lastStatus = response.status();
+          this.lastCloudflareChallenge = response.headers()['cf-mitigated']?.toLowerCase() === 'challenge';
           this.currentDocumentAt = new Date().toISOString();
           this.currentDocumentUrl = publicUrl(response.url());
         }
@@ -202,7 +209,7 @@ export class BrowserSession {
       const origin = await this.page.evaluate(() => performance.timeOrigin);
       const checkpoint = {
         version: 1, browserId: this.browserId, url, origin,
-        lastStatus: this.lastStatus, lastRequestAt: this.lastRequestAt, retryAfter: this.retryAfter,
+        lastStatus: this.lastStatus, cloudflareChallenge: this.lastCloudflareChallenge, lastRequestAt: this.lastRequestAt, retryAfter: this.retryAfter,
         pendingChallengeUrl: this.pendingChallengeUrl,
         pendingSearch: this.pendingSearch,
       };
@@ -225,7 +232,10 @@ export class BrowserSession {
       if (Number.isFinite(saved.retryAfter) && saved.retryAfter > now && saved.retryAfter <= now + 86_400_000) this.retryAfter = saved.retryAfter;
       if (!sameForumPage(saved.url, page.url())) return;
       const origin = await page.evaluate(() => performance.timeOrigin);
-      if (Number.isFinite(origin) && origin === saved.origin && Number.isInteger(saved.lastStatus) && saved.lastStatus >= 100 && saved.lastStatus <= 599) this.lastStatus = saved.lastStatus;
+      if (Number.isFinite(origin) && origin === saved.origin && Number.isInteger(saved.lastStatus) && saved.lastStatus >= 100 && saved.lastStatus <= 599) {
+        this.lastStatus = saved.lastStatus;
+        this.lastCloudflareChallenge = saved.cloudflareChallenge === true;
+      }
       if (typeof saved.pendingChallengeUrl === 'string' && sameForumPage(saved.pendingChallengeUrl, page.url())) this.pendingChallengeUrl = forumUrl(saved.pendingChallengeUrl);
       if (saved.pendingSearch && typeof saved.pendingSearch.key === 'string' && saved.pendingSearch.key.length <= 1000 && ['form', 'results'].includes(saved.pendingSearch.phase)) {
         const parts = JSON.parse(saved.pendingSearch.key);
@@ -254,7 +264,7 @@ export class BrowserSession {
           this.currentDocumentAt = fetchedAt;
           this.currentDocumentUrl = publicUrl(page.url());
         }
-        return { url: publicUrl(page.url()), html, title: load(html)('title').text(), status: this.lastStatus === status ? status : this.lastStatus, fetchedAt, fromCache: false, transport: 'existing_document' };
+        return { url: publicUrl(page.url()), html, title: load(html)('title').text(), status: this.lastStatus === status ? status : this.lastStatus, cloudflareChallenge: this.lastCloudflareChallenge, fetchedAt, fromCache: false, transport: 'existing_document' };
       } catch (error) {
         if (page.isClosed() || !/navigat|context was destroyed/i.test(error instanceof Error ? error.message : '')) throw error;
         await delay(200);
@@ -265,18 +275,18 @@ export class BrowserSession {
 
   private async inspect(page: Page, status: number): Promise<PageSnapshot> {
     let snapshot = await this.snapshot(page, status);
-    let state = identifyAccess(snapshot.html, snapshot.url, status);
+    let state = identifyAccess(snapshot.html, snapshot.url, snapshot.status, snapshot.cloudflareChallenge);
     const deadline = Date.now() + this.config.challengeWaitMs;
     while (state === 'challenge' && Date.now() < deadline && !page.isClosed() && !this.closing) {
       // Only wait for Chrome/the person to finish the normal challenge. No clicks or solver.
       await delay(1000);
       snapshot = await this.snapshot(page, this.lastStatus);
-      state = identifyAccess(snapshot.html, snapshot.url, this.lastStatus);
+      state = identifyAccess(snapshot.html, snapshot.url, snapshot.status, snapshot.cloudflareChallenge);
     }
     return this.requireReadable(snapshot, state);
   }
 
-  private requireReadable(snapshot: PageSnapshot, state = identifyAccess(snapshot.html, snapshot.url, snapshot.status)): PageSnapshot {
+  private requireReadable(snapshot: PageSnapshot, state = identifyAccess(snapshot.html, snapshot.url, snapshot.status, snapshot.cloudflareChallenge)): PageSnapshot {
     if (state === 'rate_limited') {
       this.retryAfter = Math.max(this.retryAfter, Date.now() + 60_000);
       throw new ForumError('RATE_LIMITED', 'The forum rate-limited this session. Wait before retrying.', { retryAfterSeconds: Math.ceil((this.retryAfter - Date.now()) / 1000) });
@@ -296,7 +306,7 @@ export class BrowserSession {
   private async currentDocument(page: Page, input: string, allowRecent = true): Promise<PageSnapshot | undefined> {
     if (!sameForumPage(page.url(), input)) return;
     const snapshot = await this.snapshot(page);
-    const state = identifyAccess(snapshot.html, snapshot.url, snapshot.status);
+    const state = identifyAccess(snapshot.html, snapshot.url, snapshot.status, snapshot.cloudflareChallenge);
     // Preserve a pending challenge rather than destroying its verification state.
     if (state === 'challenge' || state === 'ok' && this.pendingChallengeUrl && sameForumPage(snapshot.url, this.pendingChallengeUrl)) {
       this.metrics.documentReuses++;
@@ -315,14 +325,14 @@ export class BrowserSession {
     if (current) return current;
     if (this.config.browserFetch && isForumDocument(page.url())) {
       const currentPage = await this.snapshot(page);
-      if (identifyAccess(currentPage.html, currentPage.url, currentPage.status) === 'ok') {
+      if (identifyAccess(currentPage.html, currentPage.url, currentPage.status, currentPage.cloudflareChallenge) === 'ok') {
         await this.throttle();
         this.metrics.browserFetches++;
         const result = await readInBrowser(page, input, this.config.navigationTimeoutMs, fresh);
         if (result.ok) {
           if (result.status === 429) this.setRetryAfter(result.retryAfter);
           const snapshot: PageSnapshot = { ...result, url: publicUrl(result.url), title: load(result.html)('title').text(), fromCache: false, transport: 'browser_fetch' };
-          const state = identifyAccess(snapshot.html, snapshot.url, snapshot.status);
+          const state = identifyAccess(snapshot.html, snapshot.url, snapshot.status, snapshot.cloudflareChallenge);
           if (state === 'ok' || state === 'login_required' || state === 'rate_limited') return this.requireReadable(snapshot, state);
           // A fetch cannot execute an interstitial; let ordinary navigation show it.
         }
@@ -341,6 +351,7 @@ export class BrowserSession {
       throw new ForumError('NAVIGATION_FAILED', 'Chrome could not load the forum page.', { url, reason: error instanceof Error ? error.message.split('\n')[0] : 'navigation failed' });
     }
     this.lastStatus = response?.status() ?? 200;
+    this.lastCloudflareChallenge = response?.headers?.()['cf-mitigated']?.toLowerCase() === 'challenge';
     if (this.lastStatus === 429) {
       this.setRetryAfter(response?.headers()['retry-after']);
     }
@@ -423,6 +434,7 @@ export class BrowserSession {
         submitter.click(),
       ]).then(([response]) => response).catch(() => { throw new ForumError('SEARCH_FAILED', 'The forum search form did not complete its navigation.'); });
       this.lastStatus = response?.status() ?? 200;
+      this.lastCloudflareChallenge = response?.headers?.()['cf-mitigated']?.toLowerCase() === 'challenge';
       if (this.lastStatus === 429) this.setRetryAfter(response?.headers()['retry-after']);
       const snapshot = await this.inspect(page, this.lastStatus);
       this.pendingSearch = undefined;
@@ -459,8 +471,9 @@ export class BrowserSession {
     const snapshot = await this.snapshot(page);
     const html = snapshot.html;
     const $ = load(html);
-    const access: AccessState = identifyAccess(html, snapshot.url, this.lastStatus);
-    const authenticated = $('a[href*="do=logout"], a[href*="logout.php"]').length > 0;
+    const access: AccessState = identifyAccess(html, snapshot.url, snapshot.status, snapshot.cloudflareChallenge);
+    const authentication = identifyAuthentication(html);
+    const authenticated = authentication.state === 'signed_in';
     const username = authenticated ? $('#navbar_username').text().trim() || $('.welcomelink a, .navbar a[href*="/members/"]').first().text().trim() || undefined : undefined;
     let cookies: CookieSummary | { available: false } = { available: false };
     try {
@@ -472,8 +485,12 @@ export class BrowserSession {
       keepBrowserAlive: this.config.keepBrowserAlive, reusedBrowser: this.reusedBrowser, cookies,
       browserOwnership: this.config.attachProfileDir ? 'attached' : 'managed',
       browserEngine: this.config.browserEngine,
-      ...(authenticated ? { authenticatedFrom: 'page_logout_link' as const } : {}),
-      ...(!authenticated ? { guidance: 'The current page does not show a signed-in navigation link. If member-only search or downloads require sign-in, use the connected browser window and retry. Cookie presence alone does not establish sign-in.' } : {}),
+      authenticationState: authentication.state,
+      ...(authentication.source ? { authenticationSource: authentication.source } : {}),
+      ...(authenticated ? { authenticatedFrom: authentication.source } : {}),
+      ...(!authenticated ? { guidance: authentication.state === 'guest'
+        ? 'The forum identifies this session as a guest. Public reads can work while member search requires sign-in in this browser. Cookie presence alone does not establish sign-in.'
+        : 'The current page does not establish forum sign-in. If member-only search or downloads require sign-in, use the connected browser window and retry.' } : {}),
     };
   }
 
@@ -527,6 +544,8 @@ export class BrowserSession {
     this.context = undefined;
     this.browser = undefined;
     this.browserId = undefined;
+    this.lastStatus = 200;
+    this.lastCloudflareChallenge = false;
     this.currentDocumentAt = undefined;
     this.currentDocumentUrl = undefined;
     this.pendingChallengeUrl = undefined;

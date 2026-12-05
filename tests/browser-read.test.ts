@@ -57,3 +57,12 @@ test('different origin, binary payload, oversized body and network failure all l
 test('read helper enforces the forum allowlist before page evaluation', async () => {
   await assert.rejects(readInBrowser(fixture(), 'https://example.com/', 2000, true), /Only HTTPS UnknownCheats/);
 });
+
+test('browser reads preserve the challenge response signal without returning unrelated headers', async () => {
+  await withBrowserEnvironment(() => new Response('<title>Forum</title>', { status: 403, headers: { 'content-type': 'text/html', 'cf-mitigated': 'challenge', 'set-cookie': 'private=value' } }), async () => {
+    const result = await readInBrowser(fixture(), input, 2000, true);
+    assert(result.ok);
+    assert.equal(result.cloudflareChallenge, true);
+    assert(!JSON.stringify(result).includes('private=value'));
+  });
+});

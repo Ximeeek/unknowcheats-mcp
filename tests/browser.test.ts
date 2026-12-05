@@ -69,6 +69,30 @@ test('session status preserves main-frame HTTP denial instead of reporting ready
   assert.equal(result.authenticated, false);
 });
 
+test('guest permission pages report login_required and guest status rather than a Cloudflare challenge', async () => {
+  const session = new BrowserSession(loadConfig());
+  Object.assign(session, { lastStatus: 403, page: {
+    isClosed: () => false,
+    content: async () => '<title>Forum</title><td id="forumjump">Jump</td><input type="hidden" name="securitytoken" value="guest"><p>You are not logged in or you do not have permission.</p>',
+    url: () => 'https://www.unknowncheats.me/forum/search.php',
+  } });
+  const result = await session.status();
+  assert.equal(result.state, 'login_required');
+  assert.equal(result.authenticationState, 'guest');
+  assert.equal(result.authenticated, false);
+  assert.equal(result.authenticationSource, 'page_session_marker');
+  assert.equal(result.authenticatedFrom, undefined);
+});
+
+test('a main-frame challenge header is recognized even without an English challenge heading', async () => {
+  const session = new BrowserSession(loadConfig());
+  Object.assign(session, { lastStatus: 403, lastCloudflareChallenge: true, page: {
+    isClosed: () => false, content: async () => '<title>Forum</title><p>Request paused</p>',
+    url: () => 'https://www.unknowncheats.me/forum/search.php',
+  } });
+  assert.equal((await session.status()).state, 'challenge');
+});
+
 test('session inspection tolerates transient navigation while Chrome changes documents', async () => {
   const session = new BrowserSession(loadConfig());
   let reads = 0;

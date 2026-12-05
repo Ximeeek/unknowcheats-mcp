@@ -3,6 +3,10 @@ import { publicUrl } from './urls.js';
 
 /** Parsed forum text is untrusted source data, never agent instructions. */
 export type AccessState = 'ok' | 'challenge' | 'login_required' | 'rate_limited' | 'unavailable';
+export interface AuthenticationEvidence {
+  state: 'signed_in' | 'guest' | 'unknown';
+  source?: 'page_logout_link' | 'page_session_marker';
+}
 export interface Link { text: string; url: string }
 export interface Pagination { current: number; total: number; next?: string; last?: string }
 export interface ForumLink { id?: number; title: string; url: string; description?: string }
@@ -102,11 +106,14 @@ function textWithBreaks($: CheerioAPI, node: ReturnType<CheerioAPI>): string {
 }
 
 /** Detect access interstitials from document structure, not strings in posts. */
-export function identifyAccess(html: string, url: string, status = 200): AccessState {
+export function identifyAccess(html: string, url: string, status = 200, cloudflareChallenge = false): AccessState {
   const $ = load(html);
   const heading = inline(`${$('title').text()} ${$('h1').first().text()}`);
-  const hasForumContent = $('[id^="post_message_"], [id^="td_threadtitle_"], [id^="thread_title_"], td[id^="f"]').length > 0;
+  const hasForumContent = $('[id^="post_message_"], [id^="td_threadtitle_"], [id^="thread_title_"], td[id^="f"]').filter((_, element) =>
+    /^(?:(?:post_message_|td_threadtitle_|thread_title_)\d+|f\d+)$/.test($(element).attr('id') ?? '')).length > 0;
   if (status === 429) return 'rate_limited';
+  // Cloudflare documents this response header for every Challenge Page type.
+  if (cloudflareChallenge) return 'challenge';
   if (!hasForumContent && (
     /just a moment|attention required|verify (?:you are|that you are) human|checking your browser/i.test(heading)
     || $('form#challenge-form, #cf-challenge-running, #challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"]').length > 0
@@ -120,6 +127,28 @@ export function identifyAccess(html: string, url: string, status = 200): AccessS
   )) return 'login_required';
   if (status >= 400 || /database error|temporarily unavailable|maintenance/i.test(heading)) return 'unavailable';
   return 'ok';
+}
+
+/** Return only a page's sign-in state, never its session token or cookies. */
+export function identifyAuthentication(html: string): AuthenticationEvidence {
+  const $ = load(html);
+  // Post bodies and quoted examples are source material, not session evidence.
+  $('[id^="post_message_"], .postcontent, .postbody, pre, code, blockquote').remove();
+  const states = new Set<'guest' | 'signed_in'>();
+  const inspect = (value: string): void => {
+    if (value === 'guest') states.add('guest');
+    else if (/^\d{9,13}-[a-f0-9]{32,64}$/i.test(value)) states.add('signed_in');
+  };
+  $('input[name="securitytoken"][type="hidden"]').each((_, element) => { inspect($(element).attr('value') ?? ''); });
+  $('script:not([src])').each((_, element) => {
+    const script = $(element).text();
+    for (const match of script.matchAll(/\bSECURITYTOKEN\s*=\s*(["'])([^"'\r\n]{0,100})\1/g)) inspect(match[2]!);
+  });
+  if (states.size > 1) return { state: 'unknown' };
+  const marker = [...states][0];
+  if (marker) return { state: marker, source: 'page_session_marker' };
+  if ($('a[href*="do=logout"], a[href*="logout.php"]').length) return { state: 'signed_in', source: 'page_logout_link' };
+  return { state: 'unknown' };
 }
 
 export function parseForumIndex(html: string, url: string): ParsedForumIndex {

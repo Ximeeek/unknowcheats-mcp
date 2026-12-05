@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  identifyAccess, parseDownload, parseForumIndex, parseSearch, parseSubforum, parseThread, parseUser,
+  identifyAccess, identifyAuthentication, parseDownload, parseForumIndex, parseSearch, parseSubforum, parseThread, parseUser,
 } from '../src/forum-parser.js';
 
 const origin = 'https://www.unknowncheats.me/forum/';
@@ -84,6 +84,28 @@ test('challenge classification uses interstitial structure and HTTP status', () 
   assert.equal(identifyAccess('<form><input type="password"></form>', `${origin}login.php?do=login`), 'login_required');
   assert.equal(identifyAccess('<table id="post1"><div id="post_message_1">Just a moment. cf-turnstile. Cloudflare challenge-form.</div></table>', threadUrl), 'ok');
   assert.equal(identifyAccess('<title>Forum</title><form action="login.php"><input type="password"></form><td id="f42"><a href="game/">Game</a></td>', origin), 'ok');
+});
+
+test('forum-jump navigation does not hide a guest permission page or prove a challenge', () => {
+  const html = '<title>Forum</title><table><tr><td id="forumjump"><select name="f"></select></td></tr></table><p>You are not logged in or you do not have permission to access this page.</p><form action="login.php"><input type="password"></form>';
+  assert.equal(identifyAccess(html, `${origin}search.php`, 403), 'login_required');
+  assert.equal(identifyAccess('<title>Forum</title><td id="forumjump">Jump</td><p>Forbidden</p>', origin, 403), 'unavailable');
+  assert.equal(identifyAccess('<title>Forum</title><td id="forumjump">Jump</td>', origin, 403, true), 'challenge');
+  assert.equal(identifyAccess(html, origin, 403, true), 'challenge', 'A documented response challenge header overrides a copied permission page');
+  assert.equal(identifyAccess('<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script><td id="f1">Board</td>', origin), 'ok', 'A background detection script is not an interactive challenge');
+});
+
+test('page authentication distinguishes guest, signed-in and unknown without returning session values', () => {
+  assert.deepEqual(identifyAuthentication('<input type="hidden" name="securitytoken" value="guest">'), { state: 'guest', source: 'page_session_marker' });
+  assert.deepEqual(identifyAuthentication('<script>var SECURITYTOKEN = "guest";</script>'), { state: 'guest', source: 'page_session_marker' });
+  const value = `1796450000-${'a'.repeat(40)}`;
+  const signedIn = identifyAuthentication(`<script>var SECURITYTOKEN = "${value}";</script>`);
+  assert.deepEqual(signedIn, { state: 'signed_in', source: 'page_session_marker' });
+  assert(!JSON.stringify(signedIn).includes(value));
+  assert.deepEqual(identifyAuthentication('<a href="login.php?do=logout">Log out</a>'), { state: 'signed_in', source: 'page_logout_link' });
+  assert.deepEqual(identifyAuthentication('<title>Just a moment...</title>'), { state: 'unknown' });
+  assert.deepEqual(identifyAuthentication(`<div id="post_message_1"><a href="login.php?do=logout">Quoted link</a><pre>SECURITYTOKEN = "${value}"</pre></div>`), { state: 'unknown' });
+  assert.deepEqual(identifyAuthentication(`<input type="hidden" name="securitytoken" value="guest"><script>SECURITYTOKEN = "${value}"</script>`), { state: 'unknown' });
 });
 
 test('search retains result links and distinguishes empty results from access errors', () => {

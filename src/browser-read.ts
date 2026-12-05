@@ -2,7 +2,7 @@ import type { Page } from 'playwright-core';
 import { forumUrl } from './urls.js';
 
 export type BrowserReadResult = {
-  ok: true; url: string; status: number; html: string; fetchedAt: string; retryAfter?: string;
+  ok: true; url: string; status: number; html: string; fetchedAt: string; retryAfter?: string; cloudflareChallenge?: boolean;
 } | { ok: false; reason: 'different_origin' | 'network_error' | 'not_html' | 'too_large' };
 
 /** The current site's own browser context makes the request, including its normal cookies. */
@@ -41,7 +41,7 @@ export async function readInBrowser(page: Page, input: string, timeoutMs: number
         const charset = response.headers.get('content-type')?.match(/charset=["']?([\w-]+)/i)?.[1];
         let decoder: TextDecoder;
         try { decoder = new TextDecoder(charset || 'utf-8'); } catch { decoder = new TextDecoder(); }
-        return { ok: true as const, url: response.url, status: response.status, html: decoder.decode(bytes), fetchedAt: new Date().toISOString(), ...(response.headers.get('retry-after') ? { retryAfter: response.headers.get('retry-after')! } : {}) };
+        return { ok: true as const, url: response.url, status: response.status, html: decoder.decode(bytes), fetchedAt: new Date().toISOString(), cloudflareChallenge: response.headers.get('cf-mitigated')?.toLowerCase() === 'challenge', ...(response.headers.get('retry-after') ? { retryAfter: response.headers.get('retry-after')! } : {}) };
       } catch { return { ok: false as const, reason: 'network_error' as const }; }
       finally { clearTimeout(timer); }
     }, { target: url, timeout: timeoutMs, revalidate: fresh, maxBytes: 4_000_000 });
