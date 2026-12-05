@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { loadConfig } from '../src/config.js';
 import { forumUrl, pageUrl, publicUrl, subforumUrl } from '../src/urls.js';
 import { boundOutput } from '../src/server.js';
@@ -20,10 +21,21 @@ test('page URLs support rewritten thread, forum listing and legacy query URLs', 
   assert.equal(publicUrl('https://www.unknowncheats.me/forum/showthread.php?t=2&s=secret&securitytoken=secret'), 'https://www.unknowncheats.me/forum/showthread.php?t=2');
 });
 
+test('public citations remove ephemeral challenge and account tokens while keeping source coordinates', () => {
+  const url = 'https://www.unknowncheats.me/forum/showthread.php?t=123&page=2&__cf_chl_rt_tk=private&cf_chl_token=private&logouthash=private&csrf=private#post456';
+  assert.equal(publicUrl(url), 'https://www.unknowncheats.me/forum/showthread.php?t=123&page=2#post456');
+});
+
 test('configuration bounds pacing/timeouts and defaults to visible Chrome', () => {
   const config = loadConfig({ UC_DATA_DIR: './test-data' });
   assert.equal(config.headless, false);
   assert.equal(config.requestIntervalMs, 2000);
+  assert.equal(config.keepBrowserAlive, true);
+  assert.equal(config.browserFetch, true);
+  assert.equal(config.attachProfileDir, undefined);
+  assert.equal(loadConfig({ UC_ATTACH_PROFILE_DIR: '/selected-profile' }).attachProfileDir, path.resolve('/selected-profile'));
+  assert.equal(loadConfig({ UC_KEEP_BROWSER_ALIVE: '0' }).keepBrowserAlive, false);
+  assert.throws(() => loadConfig({ UC_BROWSER_FETCH: 'sometimes' }));
   assert.throws(() => loadConfig({ UC_REQUEST_INTERVAL_MS: '0' }));
   assert.throws(() => loadConfig({ UC_HEADLESS: 'yes' }));
   assert.throws(() => loadConfig({ UC_CHALLENGE_WAIT_MS: '-1' }));

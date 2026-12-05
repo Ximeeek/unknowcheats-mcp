@@ -21,6 +21,7 @@
     "test": "tsx --test tests/*.test.ts",
     "test:live": "tsx scripts/live-smoke.ts",
     "test:live:mcp": "npm run build && tsx scripts/live-mcp.ts",
+    "test:session": "npm run build && tsx scripts/session-smoke.ts",
     "start": "node dist/cli.js serve",
     "prepare": "npm run build"
   },

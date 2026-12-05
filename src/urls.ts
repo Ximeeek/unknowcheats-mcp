@@ -63,7 +63,7 @@ export function pageUrl(input: string, page: number): string {
 export function publicUrl(input: string): string {
   const url = new URL(input);
   for (const key of [...url.searchParams.keys()]) {
-    if (/token|password|cookie|session|securitytoken|^s$|^sid$/i.test(key)) url.searchParams.delete(key);
+    if (/token|password|cookie|session|^s$|^sid$|^__cf_|^cf_chl_|^logouthash$|^csrf/i.test(key)) url.searchParams.delete(key);
   }
   return url.href;
 }

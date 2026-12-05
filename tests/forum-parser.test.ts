@@ -96,6 +96,12 @@ test('search retains result links and distinguishes empty results from access er
   assert.deepEqual(posts.results, [{ kind: 'post', title: 'Matching post', url: `${threadUrl}#post456`, snippet: 'A matching phrase.' }]);
 });
 
+test('a returned search form or unknown page is not treated as a successful empty search', () => {
+  const form = '<form action="search.php?do=process"><input name="query"><select name="titleonly"></select></form>';
+  assert.deepEqual(parseSearch(form, `${origin}search.php?do=process`).errors, ['The forum returned its search form without search results.']);
+  assert.deepEqual(parseSearch('<title>Unexpected page</title>', origin).errors, ['Search result markup was not recognized. No empty result is inferred.']);
+});
+
 test('quoted code is separated from the current author code', () => {
   const html = `<article id="post1"><div id="post_message_1"><blockquote><pre>quoted()</pre></blockquote><pre>own()</pre></div></article>`;
   const post = parseThread(html, threadUrl).posts[0]!;

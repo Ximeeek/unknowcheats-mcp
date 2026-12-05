@@ -1,14 +1,17 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdir, readFile, writeFile, unlink, chmod } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, unlink, chmod, rename, lstat } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { load } from 'cheerio';
 import { findChrome, type Config } from './config.js';
 import { ForumError } from './errors.js';
-import { identifyAccess, type AccessState } from './forum-parser.js';
+import { identifyAccess, isAdvancedSearchForm, type AccessState } from './forum-parser.js';
 import { FORUM_HOME, forumUrl, publicUrl } from './urls.js';
 import { downloadInChrome, attachmentUrl } from './download.js';
+import { readInBrowser } from './browser-read.js';
+import { isForumDocument, sameForumPage, summarizeCookies, type CookieSummary } from './session-evidence.js';
 
 export interface PageSnapshot {
   url: string;
@@ -17,6 +20,7 @@ export interface PageSnapshot {
   status: number;
   fetchedAt: string;
   fromCache: boolean;
+  transport?: 'navigation' | 'existing_document' | 'browser_fetch';
 }
 export interface SessionStatus {
   state: 'not_started' | 'ready' | 'challenge' | 'login_required' | 'rate_limited' | 'unavailable';
@@ -26,11 +30,16 @@ export interface SessionStatus {
   title?: string;
   headless: boolean;
   guidance?: string;
+  keepBrowserAlive?: boolean;
+  browserOwnership?: 'managed' | 'attached';
+  reusedBrowser?: boolean;
+  cookies?: CookieSummary | { available: false };
+  authenticatedFrom?: 'page_logout_link';
 }
 
 interface CacheEntry { snapshot: PageSnapshot; expiresAt: number }
 
-/** A normal installed Chrome, a dedicated profile, and serialized navigation. */
+/** A normal Chromium session, a managed or explicitly attached profile, and serialized navigation. */
 export class BrowserSession {
   private browser?: Browser;
   private context?: BrowserContext;
@@ -45,6 +54,16 @@ export class BrowserSession {
   private lastStatus = 200;
   private pendingChallengeUrl?: string;
   private explicitDownload = false;
+  private reusedBrowser = false;
+  private currentDocumentAt?: string;
+  private currentDocumentUrl?: string;
+  private pageResponseListener?: (response: import('playwright-core').Response) => void;
+  private pageDownloadListener?: (download: import('playwright-core').Download) => void;
+  private disconnectListener?: () => void;
+  private pendingSearch?: { key: string; phase: 'form' | 'results' };
+  private searchCache = new Map<string, CacheEntry>();
+  private metrics = { navigations: 0, browserFetches: 0, documentReuses: 0, cacheHits: 0 };
+  private browserId?: string;
 
   constructor(readonly config: Config) {}
 
@@ -77,7 +96,9 @@ export class BrowserSession {
       const [portText, endpoint] = (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/);
       const port = Number(portText);
       if (!Number.isInteger(port) || port < 1 || port > 65535 || !/^\/devtools\/browser\/[a-z0-9-]+$/i.test(endpoint ?? '')) return;
-      return await chromium.connectOverCDP(`ws://127.0.0.1:${port}${endpoint}`, { timeout: 1200 });
+      const browser = await chromium.connectOverCDP(`ws://127.0.0.1:${port}${endpoint}`, { timeout: 1200 });
+      this.browserId = createHash('sha256').update(`${port}${endpoint}`).digest('hex');
+      return browser;
     } catch { return; }
   }
 
@@ -85,11 +106,15 @@ export class BrowserSession {
     if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
     if (this.page && !this.page.isClosed() && this.browser?.isConnected()) return this.page;
     if (!this.ownsLock) await this.lock();
-    const profile = path.join(this.config.dataDir, 'chrome-profile');
-    await mkdir(profile, { recursive: true, mode: 0o700 });
+    const profile = this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile');
+    if (!this.config.attachProfileDir) await mkdir(profile, { recursive: true, mode: 0o700 });
     try {
-      // Reconnect to this dedicated profile after an MCP crash, never a personal profile.
+      // A personal profile is attached only when explicitly selected in config.
       this.browser = await this.connectFromPortFile(profile);
+      this.reusedBrowser = !!this.browser;
+      if (!this.browser && this.config.attachProfileDir) {
+        throw new ForumError('BROWSER_NOT_ATTACHABLE', 'The selected Chrome/Thorium profile is not exposing a local debugging endpoint. Start that browser once with --remote-debugging-port=0 and --remote-debugging-address=127.0.0.1 using the same --user-data-dir, then retry. Existing browser processes are never stopped automatically.', { profileDirectory: profile });
+      }
       if (!this.browser) {
         await unlink(path.join(profile, 'DevToolsActivePort')).catch(() => {});
         const args = [
@@ -100,7 +125,7 @@ export class BrowserSession {
           ...(this.config.headless ? ['--headless=new'] : []),
           'about:blank',
         ];
-        this.child = spawn(findChrome(this.config), args, { stdio: 'ignore', windowsHide: this.config.headless });
+        this.child = spawn(findChrome(this.config), args, { stdio: 'ignore', windowsHide: this.config.headless, detached: this.config.keepBrowserAlive });
         let launchError: Error | undefined;
         this.child.on('error', error => { launchError = error; });
         const deadline = Date.now() + this.config.browserStartTimeoutMs;
@@ -114,18 +139,27 @@ export class BrowserSession {
       if (!this.browser) throw new ForumError('BROWSER_START_FAILED', 'Chrome did not expose its debugging endpoint in time. Check UC_CHROME_PATH and whether this dedicated profile is already open.');
       this.context = this.browser.contexts()[0];
       if (!this.context) throw new ForumError('BROWSER_START_FAILED', 'Chrome did not expose its persistent browser context.');
-      this.page = this.context.pages().find(page => page.url().includes('unknowncheats.me/forum/'))
-        ?? this.context.pages().find(page => page.url() === 'about:blank')
+      this.page = this.context.pages().find(page => isForumDocument(page.url()))
+        ?? (!this.config.attachProfileDir ? this.context.pages().find(page => page.url() === 'about:blank') : undefined)
         ?? await this.context.newPage();
       this.page.setDefaultTimeout(this.config.navigationTimeoutMs);
+      await this.restoreCheckpoint(this.page);
       // Leave Chrome's network stack/cache untouched. Validate tool URLs before
       // navigation and the resulting document afterwards; do not intercept traffic.
-      this.page.on('response', response => {
-        if (response.request().isNavigationRequest() && response.frame() === this.page?.mainFrame()) this.lastStatus = response.status();
-      });
+      const connectedPage = this.page;
+      this.pageResponseListener = response => {
+        if (response.request().isNavigationRequest() && response.frame() === connectedPage.mainFrame()) {
+          this.lastStatus = response.status();
+          this.currentDocumentAt = new Date().toISOString();
+          this.currentDocumentUrl = publicUrl(response.url());
+        }
+      };
+      this.page.on('response', this.pageResponseListener);
       // Downloading attachments requires the explicit download tool; never auto-save.
-      this.page.on('download', download => { if (!this.explicitDownload) void download.cancel().catch(() => {}); });
-      this.browser.on('disconnected', () => { this.page = undefined; this.context = undefined; this.browser = undefined; });
+      this.pageDownloadListener = download => { if (!this.explicitDownload) void download.cancel().catch(() => {}); };
+      this.page.on('download', this.pageDownloadListener);
+      this.disconnectListener = () => { this.page = undefined; this.context = undefined; this.browser = undefined; this.currentDocumentAt = undefined; this.currentDocumentUrl = undefined; };
+      this.browser.on('disconnected', this.disconnectListener);
       await chmod(this.config.dataDir, 0o700).catch(() => {});
       return this.page;
     } catch (error) {
@@ -136,9 +170,54 @@ export class BrowserSession {
 
   /** All operations share one navigation queue; a rejected task cannot poison it. */
   withPage<T>(task: (page: Page) => Promise<T>): Promise<T> {
-    const next = this.queue.then(async () => task(await this.start()));
+    const next = this.queue.then(async () => {
+      try { return await task(await this.start()); }
+      finally { await this.saveCheckpoint(); }
+    });
     this.queue = next.catch(() => {});
     return next;
+  }
+
+  /** Only local navigation/search metadata, never cookie values or form tokens. */
+  private async saveCheckpoint(): Promise<void> {
+    if (!this.ownsLock || !this.browserId || !this.page || this.page.isClosed()) return;
+    const file = path.join(this.config.dataDir, 'browser-state.json');
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      const url = forumUrl(publicUrl(this.page.url()));
+      const origin = await this.page.evaluate(() => performance.timeOrigin);
+      const checkpoint = {
+        version: 1, browserId: this.browserId, url, origin,
+        lastStatus: this.lastStatus, lastRequestAt: this.lastRequestAt, retryAfter: this.retryAfter,
+        pendingChallengeUrl: this.pendingChallengeUrl,
+        pendingSearch: this.pendingSearch,
+      };
+      await writeFile(temporary, JSON.stringify(checkpoint), { flag: 'wx', mode: 0o600 });
+      await rename(temporary, file);
+    } catch { /* Session metadata is optional; Chrome remains the source of truth. */ }
+    finally { await unlink(temporary).catch(() => {}); }
+  }
+
+  private async restoreCheckpoint(page: Page): Promise<void> {
+    if (!this.reusedBrowser || !this.browserId) return;
+    try {
+      const file = path.join(this.config.dataDir, 'browser-state.json');
+      const info = await lstat(file);
+      if (!info.isFile() || info.isSymbolicLink() || info.size > 32_000) return;
+      const saved = JSON.parse(await readFile(file, 'utf8'));
+      if (saved.version !== 1 || saved.browserId !== this.browserId) return;
+      const now = Date.now();
+      if (Number.isFinite(saved.lastRequestAt) && saved.lastRequestAt >= 0 && saved.lastRequestAt <= now) this.lastRequestAt = saved.lastRequestAt;
+      if (Number.isFinite(saved.retryAfter) && saved.retryAfter > now && saved.retryAfter <= now + 86_400_000) this.retryAfter = saved.retryAfter;
+      if (!sameForumPage(saved.url, page.url())) return;
+      const origin = await page.evaluate(() => performance.timeOrigin);
+      if (Number.isFinite(origin) && origin === saved.origin && Number.isInteger(saved.lastStatus) && saved.lastStatus >= 100 && saved.lastStatus <= 599) this.lastStatus = saved.lastStatus;
+      if (typeof saved.pendingChallengeUrl === 'string' && sameForumPage(saved.pendingChallengeUrl, page.url())) this.pendingChallengeUrl = forumUrl(saved.pendingChallengeUrl);
+      if (saved.pendingSearch && typeof saved.pendingSearch.key === 'string' && saved.pendingSearch.key.length <= 1000 && ['form', 'results'].includes(saved.pendingSearch.phase)) {
+        const parts = JSON.parse(saved.pendingSearch.key);
+        if (Array.isArray(parts) && parts.length === 4 && typeof parts[0] === 'string' && typeof parts[1] === 'boolean' && typeof parts[2] === 'string' && typeof parts[3] === 'string') this.pendingSearch = { key: saved.pendingSearch.key, phase: saved.pendingSearch.phase };
+      }
+    } catch { /* Corrupt/old checkpoints never replace Chrome's own profile. */ }
   }
 
   private async throttle(): Promise<void> {
@@ -151,7 +230,17 @@ export class BrowserSession {
     for (let attempt = 0; attempt < 20; attempt++) {
       try {
         const html = await page.content();
-        return { url: publicUrl(page.url()), html, title: load(html)('title').text(), status, fetchedAt: new Date().toISOString(), fromCache: false };
+        let fetchedAt = this.currentDocumentAt;
+        if (!fetchedAt || this.currentDocumentUrl !== publicUrl(page.url())) {
+          // performance.timeOrigin survives an MCP reconnection, so reused DOM
+          // keeps its original navigation time instead of claiming a fresh fetch.
+          let origin: number | undefined;
+          try { origin = await page.evaluate(() => performance.timeOrigin); } catch { /* Page may still be changing. */ }
+          fetchedAt = Number.isFinite(origin) && origin! > 0 && origin! <= Date.now() ? new Date(origin!).toISOString() : new Date().toISOString();
+          this.currentDocumentAt = fetchedAt;
+          this.currentDocumentUrl = publicUrl(page.url());
+        }
+        return { url: publicUrl(page.url()), html, title: load(html)('title').text(), status: this.lastStatus === status ? status : this.lastStatus, fetchedAt, fromCache: false, transport: 'existing_document' };
       } catch (error) {
         if (page.isClosed() || !/navigat|context was destroyed/i.test(error instanceof Error ? error.message : '')) throw error;
         await delay(200);
@@ -170,25 +259,68 @@ export class BrowserSession {
       snapshot = await this.snapshot(page, this.lastStatus);
       state = identifyAccess(snapshot.html, snapshot.url, this.lastStatus);
     }
+    return this.requireReadable(snapshot, state);
+  }
+
+  private requireReadable(snapshot: PageSnapshot, state = identifyAccess(snapshot.html, snapshot.url, snapshot.status)): PageSnapshot {
     if (state === 'rate_limited') {
       this.retryAfter = Math.max(this.retryAfter, Date.now() + 60_000);
       throw new ForumError('RATE_LIMITED', 'The forum rate-limited this session. Wait before retrying.', { retryAfterSeconds: Math.ceil((this.retryAfter - Date.now()) / 1000) });
     }
     if (state === 'challenge') {
       this.pendingChallengeUrl = snapshot.url;
-      throw new ForumError('CHALLENGE_REQUIRED', 'Complete the normal Cloudflare verification in the dedicated Chrome window, then retry. No challenge bypass is attempted.', { url: snapshot.url, headless: this.config.headless });
+      throw new ForumError('CHALLENGE_REQUIRED', 'Complete the normal Cloudflare verification in the connected browser window, then retry. No challenge bypass is attempted.', { url: snapshot.url, headless: this.config.headless });
     }
-    if (state === 'login_required') throw new ForumError('LOGIN_REQUIRED', 'This forum page requires sign-in. Use open_session, sign in in the dedicated Chrome window, then retry.', { url: snapshot.url });
-    if (state !== 'ok') throw new ForumError('PAGE_UNAVAILABLE', 'The forum did not return a readable page.', { url: snapshot.url, status });
+    if (state === 'login_required') throw new ForumError('LOGIN_REQUIRED', 'This forum page requires sign-in. Use open_session, sign in in the connected browser window, then retry.', { url: snapshot.url });
+    if (state !== 'ok') throw new ForumError('PAGE_UNAVAILABLE', 'The forum did not return a readable page.', { url: snapshot.url, status: snapshot.status });
     // Do not accept a redirect to another host as forum content.
     forumUrl(snapshot.url);
     this.pendingChallengeUrl = undefined;
     return snapshot;
   }
 
+  private async currentDocument(page: Page, input: string, allowRecent = true): Promise<PageSnapshot | undefined> {
+    if (!sameForumPage(page.url(), input)) return;
+    const snapshot = await this.snapshot(page);
+    const state = identifyAccess(snapshot.html, snapshot.url, snapshot.status);
+    // Preserve a pending challenge rather than destroying its verification state.
+    if (state === 'challenge' || state === 'ok' && this.pendingChallengeUrl && sameForumPage(snapshot.url, this.pendingChallengeUrl)) {
+      this.metrics.documentReuses++;
+      return this.inspect(page, this.lastStatus);
+    }
+    // A stale permission/error page must not hide a newer sign-in performed in
+    // another tab. Retrying after its cooldown should make a real request.
+    if (state !== 'ok' || !allowRecent) return;
+    if (Date.now() - Date.parse(snapshot.fetchedAt) > this.config.cacheTtlMs) return;
+    this.metrics.documentReuses++;
+    return this.requireReadable(snapshot);
+  }
+
+  private async document(page: Page, input: string, fresh: boolean): Promise<PageSnapshot> {
+    const current = await this.currentDocument(page, input, !fresh);
+    if (current) return current;
+    if (this.config.browserFetch && isForumDocument(page.url())) {
+      const currentPage = await this.snapshot(page);
+      if (identifyAccess(currentPage.html, currentPage.url, currentPage.status) === 'ok') {
+        await this.throttle();
+        this.metrics.browserFetches++;
+        const result = await readInBrowser(page, input, this.config.navigationTimeoutMs, fresh);
+        if (result.ok) {
+          if (result.status === 429) this.setRetryAfter(result.retryAfter);
+          const snapshot: PageSnapshot = { ...result, url: publicUrl(result.url), title: load(result.html)('title').text(), fromCache: false, transport: 'browser_fetch' };
+          const state = identifyAccess(snapshot.html, snapshot.url, snapshot.status);
+          if (state === 'ok' || state === 'login_required' || state === 'rate_limited') return this.requireReadable(snapshot, state);
+          // A fetch cannot execute an interstitial; let ordinary navigation show it.
+        }
+      }
+    }
+    return this.navigateInPage(page, input);
+  }
+
   async navigateInPage(page: Page, input: string): Promise<PageSnapshot> {
     const url = forumUrl(input);
     await this.throttle();
+    this.metrics.navigations++;
     let response;
     try { response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: this.config.navigationTimeoutMs }); }
     catch (error) {
@@ -196,25 +328,27 @@ export class BrowserSession {
     }
     this.lastStatus = response?.status() ?? 200;
     if (this.lastStatus === 429) {
-      const seconds = Number(response?.headers()['retry-after']);
-      this.retryAfter = Date.now() + Math.min(3_600_000, Math.max(60_000, (Number.isFinite(seconds) ? seconds : 60) * 1000));
+      this.setRetryAfter(response?.headers()['retry-after']);
     }
-    return this.inspect(page, this.lastStatus);
+    return { ...await this.inspect(page, this.lastStatus), transport: 'navigation' };
+  }
+
+  private setRetryAfter(header?: string): void {
+    const now = Date.now();
+    const numeric = header?.trim() ? Number(header) : Number.NaN;
+    const duration = Number.isFinite(numeric) ? numeric * 1000 : header ? Date.parse(header) - now : 60_000;
+    this.retryAfter = Math.max(this.retryAfter, now + Math.min(86_400_000, Math.max(60_000, Number.isFinite(duration) ? duration : 60_000)));
   }
 
   async read(input: string, fresh = false): Promise<PageSnapshot> {
     const url = forumUrl(input);
     const cached = this.cache.get(url);
-    if (!fresh && cached && cached.expiresAt > Date.now()) return { ...cached.snapshot, fromCache: true };
+    if (!fresh && cached && cached.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...cached.snapshot, fromCache: true }; }
     return this.withPage(async page => {
       // Recheck after acquiring the queue: concurrent identical reads share the result.
       const existing = this.cache.get(url);
-      if (!fresh && existing && existing.expiresAt > Date.now()) return { ...existing.snapshot, fromCache: true };
-      // Consume the page the person just verified; do not reload the challenge.
-      const snapshot = this.pendingChallengeUrl && publicUrl(page.url()) === this.pendingChallengeUrl
-        && (url === this.pendingChallengeUrl || url.replace(/\/$/, '/index.php') === this.pendingChallengeUrl)
-        ? await this.inspect(page, this.lastStatus)
-        : await this.navigateInPage(page, url);
+      if (!fresh && existing && existing.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...existing.snapshot, fromCache: true }; }
+      const snapshot = await this.document(page, url, fresh);
       this.cache.set(url, { snapshot, expiresAt: Date.now() + this.config.cacheTtlMs });
       while (this.cache.size > this.config.maxCachePages) this.cache.delete(this.cache.keys().next().value!);
       return snapshot;
@@ -223,38 +357,83 @@ export class BrowserSession {
 
   /** Form-based search keeps the page's own security token inside the browser. */
   async search(query: string, options: { titleOnly?: boolean; author?: string; sortBy?: string } = {}): Promise<PageSnapshot> {
+    const key = JSON.stringify([query.trim(), options.titleOnly ?? true, options.author ?? '', options.sortBy ?? '']);
     return this.withPage(async page => {
-      await this.navigateInPage(page, `${FORUM_HOME}search.php`);
-      const queryField = page.locator('form[action*="search.php"] input[name="query"]:visible').first();
-      if (!await queryField.count()) throw new ForumError('SEARCH_UNAVAILABLE', 'The forum did not expose a search form. Authentication may be required; browse_subforum remains available.');
-      await queryField.fill(query);
-      if (options.author) {
-        const author = page.locator('input[name="searchuser"]').first();
-        if (await author.count()) await author.fill(options.author);
+      const cached = this.searchCache.get(key);
+      if (cached && cached.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...cached.snapshot, fromCache: true }; }
+      let recoveredForm = false;
+      if (this.pendingSearch?.key === key && this.pendingSearch.phase === 'results' && this.pendingChallengeUrl && sameForumPage(page.url(), this.pendingChallengeUrl)) {
+        // Resume the already submitted search after normal verification. A
+        // second POST would discard its result and may trigger another check.
+        const snapshot = await this.inspect(page, this.lastStatus);
+        if (!isAdvancedSearchForm(snapshot.html)) {
+          this.pendingSearch = undefined;
+          this.rememberSearch(key, snapshot);
+          return snapshot;
+        }
+        // A verification redirect can discard the POST body and return the
+        // empty advanced form. Submit once with the original requested query.
+        recoveredForm = true;
       }
-      const titleOnly = page.locator('select[name="titleonly"]').first();
+      this.pendingSearch = { key, phase: 'form' };
+      const formUrl = `${FORUM_HOME}search.php`;
+      if (!recoveredForm) {
+        const current = new URL(page.url());
+        if (isForumDocument(current.href) && current.pathname === '/forum/search.php' && isAdvancedSearchForm((await this.snapshot(page)).html)) {
+          await this.inspect(page, this.lastStatus);
+        } else {
+          await this.currentDocument(page, formUrl) ?? await this.navigateInPage(page, formUrl);
+        }
+      }
+      const advancedQuery = page.locator('form[action*="search.php"]:has(select[name="titleonly"]) input[name="query"]:visible').first();
+      const queryField = await advancedQuery.count() ? advancedQuery : page.locator('form[action*="search.php"] input[name="query"]:visible').first();
+      if (!await queryField.count()) throw new ForumError('SEARCH_UNAVAILABLE', 'The forum did not expose a search form. Authentication may be required; browse_subforum remains available.');
+      const form = queryField.locator('xpath=ancestor::form');
+      await queryField.fill(query);
+      const author = form.locator('input[name="searchuser"]').first();
+      if (await author.count()) await author.fill(options.author ?? '');
+      const titleOnly = form.locator('select[name="titleonly"]').first();
       if (await titleOnly.count()) await titleOnly.selectOption(options.titleOnly === false ? '0' : '1');
-      const sort = page.locator('select[name="sortby"]').first();
-      if (options.sortBy && await sort.count()) await sort.selectOption(options.sortBy);
+      const sort = form.locator('select[name="sortby"]').first();
+      if (await sort.count()) await sort.selectOption(options.sortBy ?? 'lastpost');
       await this.throttle();
+      this.pendingSearch = { key, phase: 'results' };
+      this.metrics.navigations++;
+      const namedSubmitter = form.locator('[type="submit"][name="dosearch"]').first();
+      const submitter = await namedSubmitter.count() ? namedSubmitter : form.locator('input[type="submit"], button[type="submit"]').first();
+      if (!await submitter.count()) throw new ForumError('SEARCH_UNAVAILABLE', 'The forum did not expose a search submit button.');
       const response = await Promise.all([
         page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: this.config.navigationTimeoutMs }),
-        queryField.evaluate(input => {
-          const form = (input as HTMLInputElement).form;
-          if (!form) throw new Error('The search input has no form');
-          form.requestSubmit();
-        }),
+        // Ordinary browser click runs page handlers and includes the search
+        // button's value; save-preferences buttons are never selected.
+        submitter.click(),
       ]).then(([response]) => response).catch(() => { throw new ForumError('SEARCH_FAILED', 'The forum search form did not complete its navigation.'); });
       this.lastStatus = response?.status() ?? 200;
-      return this.inspect(page, this.lastStatus);
+      if (this.lastStatus === 429) this.setRetryAfter(response?.headers()['retry-after']);
+      const snapshot = await this.inspect(page, this.lastStatus);
+      this.pendingSearch = undefined;
+      if (isAdvancedSearchForm(snapshot.html)) throw new ForumError('SEARCH_FAILED', 'The forum returned its search form without processing the query. No empty result is inferred. Retry after checking the connected browser.');
+      this.rememberSearch(key, snapshot);
+      return { ...snapshot, transport: 'navigation' };
     });
   }
 
-  async openSession(input = FORUM_HOME): Promise<SessionStatus> {
+  private rememberSearch(key: string, snapshot: PageSnapshot): void {
+    this.searchCache.set(key, { snapshot, expiresAt: Date.now() + this.config.cacheTtlMs });
+    while (this.searchCache.size > 10) this.searchCache.delete(this.searchCache.keys().next().value!);
+  }
+
+  async openSession(input?: string): Promise<SessionStatus> {
     return this.withPage(async page => {
+      if (input === undefined && isForumDocument(page.url())) {
+        const status = await this.statusInPage(page);
+        if (status.state === 'challenge') this.pendingChallengeUrl = status.url;
+        return status;
+      }
+      const target = input ?? FORUM_HOME;
       try {
-        const snapshot = await this.navigateInPage(page, input);
-        for (const url of new Set([forumUrl(input), snapshot.url])) this.cache.set(url, { snapshot, expiresAt: Date.now() + this.config.cacheTtlMs });
+        const snapshot = await this.currentDocument(page, target) ?? await this.navigateInPage(page, target);
+        for (const url of new Set([forumUrl(target), snapshot.url])) this.cache.set(url, { snapshot, expiresAt: Date.now() + this.config.cacheTtlMs });
         while (this.cache.size > this.config.maxCachePages) this.cache.delete(this.cache.keys().next().value!);
       }
       catch (error) { if (!(error instanceof ForumError) || !['CHALLENGE_REQUIRED', 'LOGIN_REQUIRED', 'PAGE_UNAVAILABLE'].includes(error.code)) throw error; }
@@ -269,20 +448,27 @@ export class BrowserSession {
     const access: AccessState = identifyAccess(html, snapshot.url, this.lastStatus);
     const authenticated = $('a[href*="do=logout"], a[href*="logout.php"]').length > 0;
     const username = authenticated ? $('#navbar_username').text().trim() || $('.welcomelink a, .navbar a[href*="/members/"]').first().text().trim() || undefined : undefined;
+    let cookies: CookieSummary | { available: false } = { available: false };
+    try {
+      if (this.context) cookies = summarizeCookies(await this.context.cookies([FORUM_HOME]));
+    } catch { /* Diagnostics must not fail when Chrome is closing. */ }
     return {
       state: access === 'ok' ? 'ready' : access,
       authenticated, username, url: snapshot.url, title: snapshot.title, headless: this.config.headless,
-      ...(!authenticated ? { guidance: 'Sign in manually in this dedicated Chrome window if you need member-only search or downloads. Then retry the tool. The MCP never reads passwords or exports cookies.' } : {}),
+      keepBrowserAlive: this.config.keepBrowserAlive, reusedBrowser: this.reusedBrowser, cookies,
+      browserOwnership: this.config.attachProfileDir ? 'attached' : 'managed',
+      ...(authenticated ? { authenticatedFrom: 'page_logout_link' as const } : {}),
+      ...(!authenticated ? { guidance: 'The current page does not show a signed-in navigation link. If member-only search or downloads require sign-in, use the connected browser window and retry. Cookie presence alone does not establish sign-in.' } : {}),
     };
   }
 
   async status(): Promise<SessionStatus> {
     // Do not start Chrome solely to inspect status.
-    return this.queue.then(() => this.page && !this.page.isClosed() ? this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless });
+    return this.queue.then(() => this.page && !this.page.isClosed() ? this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless, keepBrowserAlive: this.config.keepBrowserAlive });
   }
 
-  cacheStats(): { pages: number; ttlMs: number } { return { pages: this.cache.size, ttlMs: this.config.cacheTtlMs }; }
-  clearCache(): { removed: number } { const removed = this.cache.size; this.cache.clear(); return { removed }; }
+  cacheStats() { return { pages: this.cache.size, searchResults: this.searchCache.size, ttlMs: this.config.cacheTtlMs, requests: { ...this.metrics } }; }
+  clearCache(): { removed: number } { const removed = this.cache.size + this.searchCache.size; this.cache.clear(); this.searchCache.clear(); return { removed }; }
 
   async download(input: string, expectedSha256?: string) {
     if (!this.config.enableDownloads) throw new ForumError('DOWNLOADS_DISABLED', 'Set UC_ENABLE_DOWNLOADS=true in the MCP server configuration to enable explicit attachment downloads.');
@@ -300,18 +486,56 @@ export class BrowserSession {
     this.ownsLock = false;
   }
 
-  async close(): Promise<void> {
-    this.closing = true;
+  private removeListeners(): void {
+    if (this.page && this.pageResponseListener) this.page.off('response', this.pageResponseListener);
+    if (this.page && this.pageDownloadListener) this.page.off('download', this.pageDownloadListener);
+    if (this.browser && this.disconnectListener) this.browser.off('disconnected', this.disconnectListener);
+  }
+
+  private async disconnect(closeBrowser: boolean): Promise<void> {
     const browser = this.browser;
+    await this.saveCheckpoint();
+    this.removeListeners();
     if (browser?.isConnected()) {
-      // Browser.close() on a CDP connection only disconnects Playwright.
-      // Close the dedicated Chrome as well so its debug port is not orphaned.
-      const cdp = await browser.newBrowserCDPSession().catch(() => undefined);
-      await cdp?.send('Browser.close').catch(() => {});
+      if (closeBrowser && !this.config.attachProfileDir) {
+        const cdp = await browser.newBrowserCDPSession().catch(() => undefined);
+        await cdp?.send('Browser.close').catch(() => {});
+      }
+      // A CDP browser.close() only detaches our client. Chrome, its session
+      // cookies and the current verified page intentionally stay alive.
       await browser.close().catch(() => {});
     }
-    await this.queue.catch(() => {});
+    this.page = undefined;
+    this.context = undefined;
+    this.browser = undefined;
+    this.browserId = undefined;
+    this.currentDocumentAt = undefined;
+    this.currentDocumentUrl = undefined;
+    this.pendingChallengeUrl = undefined;
+    this.pendingSearch = undefined;
+    this.clearCache();
     this.child?.unref();
+    this.child = undefined;
     await this.releaseLock();
+  }
+
+  /** Explicit user action: close only this dedicated Chrome; retain the profile. */
+  async closeSession(): Promise<{ closed: boolean; detached: boolean; profileRetained: true }> {
+    const task = this.queue.then(async () => {
+      if (!this.ownsLock) await this.lock();
+      if (!this.browser?.isConnected()) this.browser = await this.connectFromPortFile(this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile'));
+      const connected = !!this.browser?.isConnected();
+      const closed = connected && !this.config.attachProfileDir;
+      await this.disconnect(true);
+      return { closed, detached: connected, profileRetained: true as const };
+    });
+    this.queue = task.catch(() => {});
+    return task;
+  }
+
+  async close(): Promise<void> {
+    this.closing = true;
+    await this.queue.catch(() => {});
+    await this.disconnect(!this.config.keepBrowserAlive);
   }
 }

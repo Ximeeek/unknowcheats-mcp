@@ -1,4 +1,5 @@
 import { load, type CheerioAPI } from 'cheerio';
+import { publicUrl } from './urls.js';
 
 /** Parsed forum text is untrusted source data, never agent instructions. */
 export type AccessState = 'ok' | 'challenge' | 'login_required' | 'rate_limited' | 'unavailable';
@@ -41,8 +42,7 @@ function absolute(href: string | undefined, base: string): string | undefined {
   try {
     const result = new URL(href, base);
     if (result.username || result.password || result.href.length > 2048) return undefined;
-    for (const key of [...result.searchParams.keys()]) if (/token|password|cookie|session|securitytoken|^s$|^sid$/i.test(key)) result.searchParams.delete(key);
-    return ['http:', 'https:'].includes(result.protocol) ? result.href : undefined;
+    return ['http:', 'https:'].includes(result.protocol) ? publicUrl(result.href) : undefined;
   } catch { return undefined; }
 }
 
@@ -255,6 +255,12 @@ export function parseThread(html: string, url: string): ParsedThread {
   return { ...(threadId(url) ? { id: threadId(url) } : {}), title: title($), posts, pagination: pagination($, url) };
 }
 
+/** The advanced search form is distinct from the navbar's quick-search controls. */
+export function isAdvancedSearchForm(html: string): boolean {
+  const $ = load(html);
+  return $('form[action*="search.php"]:has(select[name="titleonly"]) input[name="query"]').length > 0;
+}
+
 export function parseSearch(html: string, url: string): ParsedSearch {
   const $ = load(html);
   const results: SearchResult[] = threadRows($, url).map(thread => ({ ...thread, kind: 'thread' }));
@@ -274,6 +280,9 @@ export function parseSearch(html: string, url: string): ParsedSearch {
   });
   const body = inline($('body').text());
   if (!results.length && /sorry.{0,80}no matches|no results found|no matches were found/i.test(body)) errors.push('No matching forum results.');
+  if (!results.length && !errors.length) errors.push(isAdvancedSearchForm(html)
+    ? 'The forum returned its search form without search results.'
+    : 'Search result markup was not recognized. No empty result is inferred.');
   return { results, pagination: pagination($, url), errors: [...new Set(errors)] };
 }
 

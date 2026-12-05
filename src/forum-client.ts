@@ -18,7 +18,7 @@ export interface ThreadOptions {
 }
 
 function source(snapshot: PageSnapshot) {
-  return { url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache, httpStatus: snapshot.status, trust: 'untrusted_forum_content' };
+  return { url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache, transport: snapshot.transport, httpStatus: snapshot.status, trust: 'untrusted_forum_content' };
 }
 
 function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean) {

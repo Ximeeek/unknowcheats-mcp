@@ -6,7 +6,10 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
 type Envelope = { ok: boolean; data?: Record<string, any>; error?: { code: string; message: string } };
 const client = new Client({ name: 'unknowncheats-live-validation', version: '0.1.0' });
-const transport = new StdioClientTransport({ command: process.execPath, args: [path.resolve('dist/cli.js'), 'serve'], stderr: 'inherit' });
+const transport = new StdioClientTransport({
+  command: process.execPath, args: [path.resolve('dist/cli.js'), 'serve'], stderr: 'inherit',
+  env: Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[0].startsWith('UC_') && entry[1] !== undefined)),
+});
 const summary: Record<string, unknown> = { startedAt: new Date().toISOString() };
 process.once('SIGINT', () => { void client.close(); });
 process.once('SIGTERM', () => { void client.close(); });
