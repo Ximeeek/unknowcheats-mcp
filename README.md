@@ -150,7 +150,7 @@ UC_BROWSER_ENGINE = "camoufox"
 UC_CAMOUFOX_RUNTIME_DIR = "C:/Users/YOUR_USER/AppData/Local/unknowcheats-mcp/camoufox-runtime"
 UC_CAMOUFOX_EXECUTABLE = "C:/PATH/PRINTED/BY/FETCH/camoufox.exe"
 UC_KEEP_BROWSER_ALIVE = "false"
-UC_HEADLESS = "false"
+UC_HEADLESS = "true"
 ```
 
 Unset `UC_ATTACH_PROFILE_DIR` for this engine. It cannot open a Thorium profile;
@@ -169,6 +169,20 @@ limit, and explicit downloads return `DOWNLOAD_BACKEND_UNAVAILABLE`.
 Use `npm run test:live:mcp` for this engine. `test:session` specifically checks
 Chromium's ability to keep the same browser running across MCP processes.
 
+### Headless operation
+
+Set `UC_HEADLESS=true` to keep managed browser windows hidden. The existing
+signed-in Camoufox profile was tested headless for directory reads and native
+`Rob Run` search. The browser still runs in the background and retains its
+profile; no automatic visible fallback exists. `diagnose.headless` and
+`diagnose.automaticVisibleFallback` report that behavior.
+
+If normal site verification or login becomes necessary, stop the MCP owner of
+the profile and run `auth` once with `UC_HEADLESS=false`, then restore headless.
+Headless calls return the challenge/login state rather than opening a window.
+The portable default remains visible for initial setup; the tested local MCP
+installation is explicitly configured headless.
+
 ## Agent tools
 
 | Tool | Purpose |
@@ -176,8 +190,10 @@ Chromium's ability to keep the same browser running across MCP processes.
 | `session_status`, `open_session`, `diagnose` | Session state, ordinary browser setup, useful connection errors |
 | `close_session` | Close managed Chrome, or detach from an attached personal browser; retain the profile |
 | `list_subforums` | Live board directory, IDs, descriptions, query filter |
-| `browse_subforum` | Thread listing, bounded pages, replies/views where available |
+| `forum_catalog` | Categories and boards, parent hierarchy, inline child boards, visible statistics and access hints; excludes threads |
+| `browse_subforum` | Thread listing plus child boards/breadcrumbs, bounded pages, replies/views where available |
 | `search_forum` | The forum's real search form; optional bounded board-title scan |
+| `continue_search` | Continue an existing native search using `coverage.nextUrl`, without submitting another query |
 | `read_thread` | Posts, authors, dates, quotes, links, code, page coverage |
 | `read_post` | A cited post by ID or URL |
 | `bulk_read_threads` | Up to three source threads with independent coverage/errors |
@@ -193,9 +209,21 @@ Chromium's ability to keep the same browser running across MCP processes.
 
 The server also exposes the **`uc://guide` resource** and **`research_topic` prompt**. Tool results include structured JSON as well as text for clients that do not consume `structuredContent`.
 
+Use `forum_catalog({kind: "category"})` for category groups, or omit `kind` for
+the visible hierarchy. `root` accepts a board slug, URL or numeric ID. The
+signed-in live homepage exposed **8 category groups and 239 boards**, including
+126 inline child boards; this is page-visible coverage, not hidden-board or
+whole-site discovery. See the [full agent capability assessment](docs/agent-capabilities.md)
+for existing functions, evidence limits and prioritized gaps.
+
 ### Research workflow and freshness
 
 Start with `search_index`. If the evidence is missing or old, discover boards and search live. Native search uses the page's own form and security token inside Chrome. Guest sessions may not have search access. Passing `subforum` to `search_forum` uses a limited listing scan instead; `method` and `coverage` distinguish it from complete forum search. All query words must match for local index and board-title filtering; the forum determines its own search semantics.
+
+Board-title scans reject `author`, `titleOnly=false` and `sortBy` with
+`SEARCH_FILTER_UNSUPPORTED`; those native-only filters are never silently
+ignored. Use `continue_search` with a native result's `coverage.nextUrl` to
+continue existing results. A rate-limit error still requires the stated pause.
 
 `read_thread` reads the **first and latest three pages** by default, with revalidated requests. A just-verified document can be consumed directly to avoid discarding the successful verification. It returns newest pages first so output limits preserve recent posts. Within a page, posts retain their source order. Check:
 

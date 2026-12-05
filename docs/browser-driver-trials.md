@@ -76,6 +76,16 @@ repeated the same successful search without reimporting cookies. Neither test
 required a manual verification interaction. Only the first result page was
 requested; this establishes the tested signed-in search and profile persistence.
 
+## Headless catalogue and search
+
+A later **headless** stdio MCP check retained the signed-in Camoufox account.
+The hierarchical directory exposed 8 categories and 239 boards, including 126
+inline children omitted by the earlier primary-row listing. Native `Rob Run`
+search and continuation to page 2 each returned HTTP 200 and 20 parsed matches.
+The first continuation was rate-limited; the same existing-result read succeeded
+after the requested 60-second pause. No manual verification or automatic visible
+fallback occurred. The local MCP configuration now sets `UC_HEADLESS=true`.
+
 ## Integration constraints
 
 Patchright supports Chromium; its API similarity does not promise admission to

@@ -10,6 +10,8 @@ Agents researching a forum need to discover the right board, search, read primar
 | Recover from startup failures on Windows | Chrome chooses port zero; read its profile-specific DevToolsActivePort; bounded connection attempts; no hardcoded/stale debugging port |
 | Preserve private authentication | Site sign-in stays in Chrome; no passwords/cookies returned by tools or stored in repository files |
 | Discover topics | Board directory, native search form, clearly identified bounded board scan |
+| Navigate categories and nested boards | `forum_catalog` distinguishes category groups from boards, preserves parents and exposes inline children; explicit page-only coverage |
+| Continue search evidence | Validate existing `searchid` pagination and consume `nextUrl` without resubmitting the form |
 | Assess current claims | First + newest pages, explicit page failures, fetched timestamps, separate output truncation |
 | Attribute evidence | Post IDs/URLs, author/profile, original date labels, ISO only when unambiguous |
 | Read implementation evidence | Code extraction as inert text; quoted material separated from author text |
@@ -24,6 +26,13 @@ Posting, private messages and account changes do not help the research path enou
 ## Components
 
 `cli.ts` selects stdio MCP, ordinary browser sign-in/setup, or local doctor output. `server.ts` declares Zod-validated tool contracts, resources/prompts, annotations, error envelopes and a response text budget. `forum-client.ts` orchestrates evidence reads and coverage. `forum-parser.ts` is a pure Cheerio parser tested with original fixtures. `search-index.ts` implements persistent offline search with no network.
+
+`forum-catalog.ts` parses the page-visible category/board hierarchy separately
+from discussion rows. `forum_catalog` exposes optional filtering/pagination,
+statistics/access hints and breadcrumbs. Existing board browsing reuses its
+first fetched document for child-board discovery. The
+[agent capability assessment](agent-capabilities.md) describes the current tool
+coverage, missing capabilities and headless operation.
 
 `browser.ts` owns a serialized work queue. In managed mode it starts the system Chrome/Thorium executable without stealth flags, uses the browser's ephemeral debugging port on loopback, and connects through Playwright's CDP client. The browser remains running across normal MCP disconnections by default; the client detaches, removes its listeners, and releases the data-directory owner lock. A subsequent client reuses that browser and its session cookies/current document. `close_session` explicitly closes the managed browser, and `UC_KEEP_BROWSER_ALIVE=false` restores shutdown-on-disconnect.
 
