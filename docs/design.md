@@ -1,0 +1,40 @@
+# Tool analysis and architecture
+
+## What agents need
+
+Agents researching a forum need to discover the right board, search, read primary evidence, follow a citation, compare current discussion with older claims, and retain an explicitly dated local search corpus. A generic HTML fetch misses both the browser-session requirements and the forum's post/page structure. A tool that returns an old original post for a "latest" request can be misleading even when its network connection succeeds.
+
+| Need | Design decision |
+| --- | --- |
+| Reach the site through its ordinary verification | Installed visible Chrome, dedicated persistent profile, explicit manual challenge state |
+| Recover from startup failures on Windows | Chrome chooses port zero; read its profile-specific DevToolsActivePort; bounded connection attempts; no hardcoded/stale debugging port |
+| Preserve private authentication | Site sign-in stays in Chrome; no passwords/cookies returned by tools or stored in repository files |
+| Discover topics | Board directory, native search form, clearly identified bounded board scan |
+| Assess current claims | First + newest pages, explicit page failures, fetched timestamps, separate output truncation |
+| Attribute evidence | Post IDs/URLs, author/profile, original date labels, ISO only when unambiguous |
+| Read implementation evidence | Code extraction as inert text; quoted material separated from author text |
+| Compare sources efficiently | Bounded bulk reads with independent results and early stop on session/rate-limit errors |
+| Assess provenance | Public author reputation as a signal, never proof |
+| Inspect attachments | Metadata first; explicit opt-in bounded downloads with hashes; no execution or archive extraction |
+| Reuse evidence offline | Bounded persistent index with snippets, dates and age; explicit corruption handling |
+| Troubleshoot without leaking session data | Safe selector counts, profile owner errors and Chrome discovery diagnostics |
+
+Posting, private messages and account changes do not help the research path enough to justify additional write surfaces here. The MCP deliberately offers forum reads and local evidence management.
+
+## Components
+
+`cli.ts` selects stdio MCP, ordinary browser sign-in/setup, or local doctor output. `server.ts` declares Zod-validated tool contracts, resources/prompts, annotations, error envelopes and a response text budget. `forum-client.ts` orchestrates evidence reads and coverage. `forum-parser.ts` is a pure Cheerio parser tested with original fixtures. `search-index.ts` implements persistent offline search with no network.
+
+`browser.ts` owns one Chrome profile and a serialized work queue. It starts the system executable without stealth flags, uses Chrome's own ephemeral debugging port on loopback, and connects through Playwright's CDP client. It can recover its own surviving profile after a process crash. It never attaches to the user's ordinary Chrome session. The owner lock prevents two MCP processes from driving one profile simultaneously.
+
+Cloudflare interstitials are identified from document structure, not arbitrary words inside a post. The session waits a bounded time for the site/person, then returns an actionable state while keeping Chrome open. The next read can consume the manually verified page. Main-frame statuses are tracked through redirects and DOM reads tolerate transient navigation. Navigation requests outside the supported site are blocked. Public tool URLs use a read endpoint/action allowlist.
+
+Search submits the actual search form. Its anti-CSRF token remains in the browser and is never serialized into a tool result. Browsing and search retain partial-page errors rather than presenting incomplete results as a complete crawl. Session limits stop repeated failed requests; no challenge-solving or identity-rotation fallback exists.
+
+## Bounds and evidence limits
+
+Live reads are serialized and paced. Tools cap pages, threads, posts, code blocks and content length; a shared response content budget preserves source/coverage metadata. Memory HTML cache entries retain their original fetch date. The offline index contains only extracted evidence, is capped at 5,000 documents and uses atomic snapshots. A failed/corrupt index does not erase a successful live read; the result reports the indexing error.
+
+Thread page URLs use vBulletin's thread ID when necessary. This avoids treating a numeric word in a title as a page suffix. Default output prioritizes the latest pages, and per-page returned post counts distinguish fetched coverage from returned content. Relative or timezone-free forum dates remain source labels rather than guessed ISO dates.
+
+The public forum can be tested without an account after normal verification. Native search and downloads may require a member session; code and offline fixtures cannot establish that the site will grant a particular account access. Live validation must state exactly which functions and pages succeeded. No claim of universal Cloudflare acceptance is made.
