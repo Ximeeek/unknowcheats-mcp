@@ -1,5 +1,11 @@
 # Forum tools an agent needs
 
+This assessment describes the independent, unofficial `unknowcheats-mcp`
+project. It is not an UnknownCheats product or a statement from its forum staff.
+The current server exposes 23 tools; the checked suite contains 86 tests. See
+the [README](../README.md#project-status-and-documentation) for setup and the
+documentation map.
+
 Assessment and bounded live observations: **2026-12-05**. The goal is to let an
 agent find the right place, obtain attributable evidence, assess freshness and
 continue work efficiently. Tool count alone does not establish those abilities.
@@ -12,8 +18,8 @@ A thread is a discussion inside a board. A directory tool should return the
 first three structures and omit discussion links, latest-thread links, account
 navigation, statistics widgets and external sites.
 
-Previously `list_subforums` returned a flat list of primary board rows. In the
-signed-in headless session it found **113** rows. The new `forum_catalog` also
+`list_subforums` remains a flat list of primary board rows. In the
+signed-in headless session it found **113** rows. `forum_catalog` also
 identified **8 category groups** and **126 inline child boards**, for **239
 boards and 247 directory nodes** exposed on that homepage. These counts depend
 on the current forum layout and account, and are not hardcoded expectations.
@@ -64,8 +70,8 @@ turned into invented activity timestamps.
 
 ## Changes implemented with this assessment
 
-The new catalogue exposes the missing hierarchy and inline children. Existing
-board browsing returns child boards without another fetch. The new
+The catalogue exposes hierarchy and inline children. Existing
+board browsing returns child boards without another fetch.
 `continue_search` closes the gap between a returned `coverage.nextUrl` and an
 agent's ability to consume it. It accepts only existing native-search result
 URLs, validates pagination against the same search ID and reports expired or
@@ -108,11 +114,16 @@ persistent login was verified across a new process. The local installation used
 for these checks is configured headless. Portable defaults remain visible for
 initial account setup.
 
+An attachment to an already running visible Chrome/Thorium keeps that browser's
+mode. `UC_HEADLESS` controls managed launches; it does not hide a personal browser.
+
 There is no automatic switch to a visible browser. An interactive site check
 returns `CHALLENGE_REQUIRED`; a guest permissions page returns `LOGIN_REQUIRED`.
 To recover a profile, stop its MCP owner, run `auth` with `UC_HEADLESS=false`,
 complete the normal site step, then reconnect with headless enabled. Ordinary
-MCP calls do not open an interactive window as a fallback.
+MCP calls do not open an interactive window as a fallback. Keep the same engine,
+data directory and runtime/executable settings for `auth`; a separate shell does
+not inherit an MCP client's server environment automatically.
 
 The opt-in `test:live:catalog` check exercises the actual stdio tool contracts:
 session, complete visible homepage directory, category-only/query views, a

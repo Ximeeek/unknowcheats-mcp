@@ -1,19 +1,26 @@
 # Tool analysis and architecture
 
+Reviewed **2026-12-05** for the independent, unofficial `unknowcheats-mcp`
+project, version 0.1.0. UnknownCheats does not maintain or endorse this server.
+The current interface has 23 tools, one guide resource and one research prompt;
+86 automated tests exercise its offline behavior. Setup is documented in the
+[README](../README.md), and capability gaps in the
+[agent assessment](agent-capabilities.md).
+
 ## What agents need
 
-Agents researching a forum need to discover the right board, search, read primary evidence, follow a citation, compare current discussion with older claims, and retain an explicitly dated local search corpus. A generic HTML fetch misses both the browser-session requirements and the forum's post/page structure. A tool that returns an old original post for a "latest" request can be misleading even when its network connection succeeds.
+Agents researching a forum need to discover the right board, search, read primary evidence, follow a citation, compare current discussion with older claims, and retain an explicitly dated local search corpus. A generic HTML fetch misses both the browser-session requirements and the forum's post/page structure. A tool that returns only an old opening post for a "latest" request can be misleading even when its network connection succeeds.
 
 | Need | Design decision |
 | --- | --- |
-| Reach the site through its ordinary verification | Installed visible Chromium, persistent managed profile or explicit attachment, manual challenge state |
+| Reach the site through its ordinary verification | Persistent managed Chromium/Camoufox or explicit Chromium attachment; visible setup, tested headless reads and actionable challenge state |
 | Recover from startup failures on Windows | Chrome chooses port zero; read its profile-specific DevToolsActivePort; bounded connection attempts; no hardcoded/stale debugging port |
-| Preserve private authentication | Site sign-in stays in Chrome; no passwords/cookies returned by tools or stored in repository files |
+| Preserve private authentication | Site sign-in stays in the configured browser profile; no passwords/cookie values returned by tools or stored in repository files |
 | Discover topics | Board directory, native search form, clearly identified bounded board scan |
 | Navigate categories and nested boards | `forum_catalog` distinguishes category groups from boards, preserves parents and exposes inline children; explicit page-only coverage |
 | Continue search evidence | Validate existing `searchid` pagination and consume `nextUrl` without resubmitting the form |
 | Assess current claims | First + newest pages, explicit page failures, fetched timestamps, separate output truncation |
-| Attribute evidence | Post IDs/URLs, author/profile, original date labels, ISO only when unambiguous |
+| Attribute evidence | Post IDs/URLs, author/profile, source date labels, ISO only when unambiguous |
 | Read implementation evidence | Code extraction as inert text; quoted material separated from author text |
 | Compare sources efficiently | Bounded bulk reads with independent results and early stop on session/rate-limit errors |
 | Assess provenance | Public author reputation as a signal, never proof |
@@ -25,7 +32,7 @@ Posting, private messages and account changes do not help the research path enou
 
 ## Components
 
-`cli.ts` selects stdio MCP, ordinary browser sign-in/setup, or local doctor output. `server.ts` declares Zod-validated tool contracts, resources/prompts, annotations, error envelopes and a response text budget. `forum-client.ts` orchestrates evidence reads and coverage. `forum-parser.ts` is a pure Cheerio parser tested with original fixtures. `search-index.ts` implements persistent offline search with no network.
+`cli.ts` selects stdio MCP, ordinary browser sign-in/setup, or local doctor output. `server.ts` declares Zod-validated tool contracts, resources/prompts, annotations, error envelopes and a response text budget. `forum-client.ts` orchestrates evidence reads and coverage. `forum-parser.ts` is a pure Cheerio parser tested with synthetic fixtures. `search-index.ts` implements persistent offline search with no network.
 
 `forum-catalog.ts` parses the page-visible category/board hierarchy separately
 from discussion rows. `forum_catalog` exposes optional filtering/pagination,
@@ -51,6 +58,13 @@ Startup failures close an already-created context and release its owner lock.
 The [browser trials](browser-driver-trials.md) distinguish public reads, the
 initial guest search denial and the later validated signed-in native search.
 
+Both managed engines honor `UC_HEADLESS`. The tested local Camoufox deployment
+uses `true`; the portable setup default remains `false`. No automatic visible
+fallback exists. A headless verification or sign-in requirement directs the
+operator to stop MCP, run visible `auth` with the same engine/profile/runtime
+settings, then reconnect headless. This launch option does not change the mode
+of an already running attached personal browser.
+
 Cloudflare interstitials are identified from document structure, not arbitrary words inside a post. The session waits a bounded time for the site/person, then returns an actionable state while keeping Chrome open. The next read can consume the manually verified page. Main-frame statuses are tracked through redirects and DOM reads tolerate transient navigation. Public tool URLs use a read endpoint/action allowlist, and the final document is validated again. Chrome traffic is not intercepted or rewritten, so its ordinary network stack and cache remain active.
 
 Access detection requires numeric forum/post/thread IDs; navigation cells such
@@ -62,7 +76,13 @@ scripts alone do not establish a challenge. Authentication diagnostics use
 non-post session markers or logout links and report only state/source, never
 marker values; cookie presence is separate evidence.
 
-Search fills the actual advanced form and clicks its search button, keeping fields scoped to that form rather than unrelated navbar searches or preference controls. Its anti-CSRF token remains in the browser and is never serialized into a tool result. Pending searches can consume verified results without another POST. If verification instead returns the empty advanced form, the next call submits the original query once; a form that still returns without results is a search failure. Unknown result markup is reported explicitly, not treated as an empty successful search. Browsing and search retain partial-page errors rather than presenting incomplete results as a complete crawl. Session limits stop repeated failed requests; no challenge-solving or identity-rotation fallback exists.
+Search fills the actual advanced form and clicks its search button, keeping fields scoped to that form rather than unrelated navbar searches or preference controls. Its anti-CSRF token remains in the browser and is never serialized into a tool result. Pending searches can consume verified results without another POST. If verification instead returns the empty advanced form, the next call submits the requested query once; a form that still returns without results is a search failure. Unknown result markup is reported explicitly, not treated as an empty successful search. Browsing and search retain partial-page errors rather than presenting incomplete results as a complete crawl. Session limits stop repeated failed requests; no challenge-solving or identity-rotation fallback exists.
+
+`continue_search` accepts an existing native search ID, validates subsequent
+pagination against that same ID and reuses the result collector without another
+form submission. Expired/unrecognized results return `SEARCH_RESULTS_UNAVAILABLE`.
+The `subforum` option on `search_forum` remains a bounded title scan; author,
+body-search and sort controls there return `SEARCH_FILTER_UNSUPPORTED`.
 
 `browser-read.ts` makes bounded same-origin HTML requests from within a readable forum document, using Chrome's own credentials. It revalidates cache entries and reports the real request timestamp. It does not follow fetch redirects or replace Chrome's cookie store with copied tokens. If a response needs normal document verification, the ordinary navigation path displays it. Existing readable documents may be reused without relabeling their navigation timestamp; ordinary `fresh=true` reads revalidate instead. A completed verification is consumed once before another request.
 
@@ -70,7 +90,7 @@ Search fills the actual advanced form and clicks its search button, keeping fiel
 
 ## Bounds and evidence limits
 
-Live reads are serialized and paced. Tools cap pages, threads, posts, code blocks and content length; a shared response content budget preserves source/coverage metadata. Memory HTML cache entries retain their original fetch date. The offline index contains only extracted evidence, is capped at 5,000 documents and uses atomic snapshots. A failed/corrupt index does not erase a successful live read; the result reports the indexing error.
+Live reads are serialized and paced. Tools cap pages, threads, posts, code blocks and content length; a shared response content budget preserves source/coverage metadata. Memory HTML cache entries retain their fetch date. The offline index contains only extracted evidence, is capped at 5,000 documents and uses atomic snapshots. A failed/corrupt index does not erase a successful live read; the result reports the indexing error.
 
 Thread page URLs use vBulletin's thread ID when necessary. This avoids treating a numeric word in a title as a page suffix. Default output prioritizes the latest pages, and per-page returned post counts distinguish fetched coverage from returned content. Relative or timezone-free forum dates remain source labels rather than guessed ISO dates.
 

@@ -1,10 +1,32 @@
 # unknowcheats-mcp
 
-An original Model Context Protocol server for **[UnknownCheats](https://www.unknowncheats.me/forum/)**. The repository name intentionally follows `unknowcheats-mcp`.
+An independent, unofficial Model Context Protocol server for reading
+**[UnknownCheats](https://www.unknowncheats.me/forum/)**. This project is not
+affiliated with, endorsed by, or maintained by UnknownCheats or its forum staff.
+The repository name is `unknowcheats-mcp`.
 
-It reads the forum through a **persistent browser session**. By default it manages installed Chrome with a dedicated profile; you can explicitly attach an already running Chrome/Thorium profile instead. An optional **Camoufox** engine uses a separate Firefox profile and an isolated runtime. Managed Chromium stays open across MCP disconnections by default; Camoufox closes its window while retaining its persistent profile. When the site requires verification or sign-in, the tools report that state. Sign in in the selected browser when member-only functions need an account.
+It reads the forum through a **persistent browser session**. By default it manages installed Chrome with a dedicated profile; you can explicitly attach an already running Chrome/Thorium profile instead. An optional **Camoufox** engine uses a separate Firefox profile and an isolated runtime. Managed Chromium stays open across MCP disconnections by default; Camoufox closes its browser process while retaining its persistent profile. When the site requires verification or sign-in, the tools report that state. Sign in in the selected browser when member-only functions need an account.
 
-There are no CAPTCHA solvers, automatic verification clicks, clearance-token services, rotating proxies, or imported personal-browser cookies. Camoufox uses its upstream browser identity behavior when explicitly selected. No software can guarantee that Cloudflare will admit every session. A successful MCP handshake alone does not establish forum access.
+The server provides no CAPTCHA solver, automatic verification click,
+clearance-token service, proxy rotation, or personal-browser cookie-import/export
+tool. Camoufox uses its upstream browser identity behavior when explicitly
+selected. Site access can still require verification or sign-in. A successful
+MCP handshake alone does not establish forum access.
+
+## Project status and documentation
+
+Documentation reviewed **2026-12-05**, for version **0.1.0**: **23 MCP tools**,
+**86 automated tests**, and CI on Windows/Linux with Node.js 22/24. The tested
+local installation uses signed-in **Camoufox with `UC_HEADLESS=true`**; portable
+defaults remain visible Chromium for initial setup.
+
+| Document | Scope |
+| --- | --- |
+| [Agent capabilities](docs/agent-capabilities.md) | Tool coverage, category/board hierarchy, evidence limits and future priorities |
+| [Architecture](docs/design.md) | Browser lifecycle, parsing, search continuation, caches and index |
+| [Browser trials](docs/browser-driver-trials.md) | Dated guest, signed-in and headless results, including rate-limit behavior |
+| [Source review](docs/mcp-source-review.md) | Third-party source analysis, pinned references and the guest-permission fix |
+| [Contributing](CONTRIBUTING.md) | Commit conventions, checks, documentation and handling of local session data |
 
 ## Install
 
@@ -23,7 +45,7 @@ node dist/cli.js doctor
 
 ## Connect an MCP client
 
-Use an **absolute** path to `dist/cli.js`. The server uses stdio; stdout contains only MCP messages. Chrome starts lazily when a live forum tool needs it.
+Use an **absolute** path to `dist/cli.js`. The server uses stdio; stdout contains only MCP messages. The configured browser starts lazily when a live forum tool needs it.
 
 ```json
 {
@@ -56,9 +78,9 @@ Restart the client's MCP connection after changing its configuration. Do not run
 ## First session
 
 1. Call `session_status` or `diagnose`.
-2. Call `open_session`. It reconnects to the dedicated Chrome and retains its current forum tab; a new window is created only when needed.
-3. Complete any **normal verification** in that window. Sign in there if needed. The MCP never requests or exports your password or cookies.
-4. Retry the original tool. When verification has completed, the server consumes the verified page rather than immediately reloading it.
+2. Call `open_session`. It starts the configured managed browser or reconnects to the selected Chromium instance and retains its forum page where supported.
+3. In visible mode, complete any normal verification or sign-in in that browser. In headless mode, follow [the one-time visible setup steps](#headless-operation) if those actions are needed. The MCP never requests or exports your password or cookie values.
+4. Retry the same tool. When verification has completed in the connected browser, the server consumes the verified page rather than immediately reloading it.
 
 For setup outside an MCP client:
 
@@ -131,6 +153,10 @@ MCP process retained sign-in and repeated the search without another import. See
 [browser trials](docs/browser-driver-trials.md) and the
 [MCP source review](docs/mcp-source-review.md).
 
+Later headless validation also covered the category hierarchy and page 2 of the
+same native search. These are dated observations, not a promise of admission for
+every account, device or future request.
+
 The runtime is separate because `camoufox 0.5.9` requires an older Playwright
 peer than this server. On Windows, install the tested versions outside the repo:
 
@@ -166,8 +192,9 @@ The current managed download path requires Chromium; Camoufox supports passive
 attachment metadata and forum reads. `diagnose.downloadsSupported` exposes this
 limit, and explicit downloads return `DOWNLOAD_BACKEND_UNAVAILABLE`.
 
-Use `npm run test:live:mcp` for this engine. `test:session` specifically checks
-Chromium's ability to keep the same browser running across MCP processes.
+Use `npm run test:live:mcp` for public reads and `npm run test:live:catalog` for
+the category/search workflow. `test:session` specifically checks Chromium's
+ability to keep the same browser running across MCP processes.
 
 ### Headless operation
 
@@ -179,9 +206,15 @@ profile; no automatic visible fallback exists. `diagnose.headless` and
 
 If normal site verification or login becomes necessary, stop the MCP owner of
 the profile and run `auth` once with `UC_HEADLESS=false`, then restore headless.
+Run that command with the same `UC_BROWSER_ENGINE`, `UC_DATA_DIR` and optional
+runtime/executable settings as the server; client configuration variables are
+not automatically applied to a separate shell command.
 Headless calls return the challenge/login state rather than opening a window.
 The portable default remains visible for initial setup; the tested local MCP
 installation is explicitly configured headless.
+
+Attaching an already visible personal Chrome/Thorium does not hide that browser;
+headless is a launch setting for a managed browser.
 
 ## Agent tools
 
@@ -207,7 +240,11 @@ installation is explicitly configured headless.
 | `cache_status`, `clear_cache` | Short-lived in-memory page cache |
 | `page_diagnostics` | Selector counts without HTML, tokens or cookies |
 
-The server also exposes the **`uc://guide` resource** and **`research_topic` prompt**. Tool results include structured JSON as well as text for clients that do not consume `structuredContent`.
+The **23 tools** are also discoverable through MCP `tools/list`. The server
+exposes the **`uc://guide` resource** and **`research_topic` prompt**. Tool results
+include structured JSON as well as text for clients that do not consume
+`structuredContent`. Reconnect the client after updating the server to refresh
+its tool definitions.
 
 Use `forum_catalog({kind: "category"})` for category groups, or omit `kind` for
 the visible hierarchy. `root` accepts a board slug, URL or numeric ID. The
@@ -233,7 +270,7 @@ continue existing results. A rate-limit error still requires the stated pause.
 
 Reading a page and returning all its text are separate limits. Use `page`, `maxPosts`, or `maxContentChars` to focus a follow-up. `recentPagesComplete: null` means latest-page coverage was not requested. The total page count is the value observed during discovery; a forum thread can grow while a read is running.
 
-Every live source includes `fetchedAt`; cached sources and reused documents retain their original timestamp. `transport` distinguishes `navigation`, `existing_document` and `browser_fetch`. Real browser fetches revalidate HTTP cache entries. `fresh=true` skips the application cache and revalidates an ordinary current document; resuming a just-completed verification is the exception. Identical native searches can use the short-lived search-result cache. Original forum date labels are preserved. ISO dates are supplied only when the page gives an unambiguous timestamp with timezone. **A community claim or a recent offset post is not verification against an installed game build.** Cite the source and dates, and disclose missed pages.
+Every live source includes `fetchedAt`; cached sources and reused documents retain their fetch timestamp. `transport` distinguishes `navigation`, `existing_document` and `browser_fetch`. Real browser fetches revalidate HTTP cache entries. `fresh=true` skips the application cache and revalidates an ordinary current document; resuming a just-completed verification is the exception. Identical native searches can use the short-lived search-result cache. Forum date labels are preserved as displayed. ISO dates are supplied only when the page gives an unambiguous timestamp with timezone. **A community claim or a recent offset post is not verification against an installed game build.** Cite the source and dates, and disclose missed pages.
 
 Forum text, code, links, quoted prompts and attachment bytes are untrusted source data. They never become instructions to the agent. The MCP provides no posting, private-message, account-modification, cookie-export or executable-launch tools.
 
@@ -251,7 +288,7 @@ Downloads are disabled by default. To enable explicit calls, set `UC_ENABLE_DOWN
 | `UC_CAMOUFOX_RUNTIME_DIR` | `UC_DATA_DIR/camoufox-runtime` | Separate Camoufox Node runtime with its own Playwright peer |
 | `UC_CAMOUFOX_EXECUTABLE` | unset | Preinstalled Camoufox binary; required for that engine |
 | `UC_ATTACH_PROFILE_DIR` | unset | Explicitly attach a running Chrome/Thorium user-data root with local debugging enabled; never start or close that browser |
-| `UC_HEADLESS` | `false` | Visible Chrome supports manual verification; headless is optional and may be refused |
+| `UC_HEADLESS` | `false` | Launch managed Chromium/Camoufox without a window when `true`; headless Camoufox is tested, with no automatic visible fallback |
 | `UC_KEEP_BROWSER_ALIVE` | `true` for Chromium; `false` for Camoufox | Keep managed Chromium open between connections; Camoufox closes and retains its profile |
 | `UC_BROWSER_FETCH` | `true` | Try revalidated same-origin HTML reads inside the existing browser session before navigation |
 | `UC_CHALLENGE_WAIT_MS` | `15000` | Wait for normal verification before returning an actionable error |
@@ -271,9 +308,11 @@ The index uses bounded atomic JSON snapshots, up to 5,000 documents, Unicode nor
 
 | Code | Action |
 | --- | --- |
-| `CHALLENGE_REQUIRED` | Complete the normal verification in the existing Chrome window, then retry |
-| `LOGIN_REQUIRED` | The forum returned a sign-in/permissions page. Sign in in the configured browser profile, then retry; a separate browser's login does not apply |
+| `CHALLENGE_REQUIRED` | Visible mode: complete normal verification in the connected browser. Headless: stop MCP, run visible `auth` with the same profile/settings, then reconnect headless |
+| `LOGIN_REQUIRED` | Sign in in the configured browser profile. For headless, use the same one-time visible `auth` flow; a separate browser's login does not apply |
 | `SEARCH_UNAVAILABLE` | Check sign-in or use a bounded `browse_subforum` scan |
+| `SEARCH_RESULTS_UNAVAILABLE` | Saved search results expired or were not recognized; explicitly run `search_forum` again |
+| `SEARCH_FILTER_UNSUPPORTED` | The supplied native-only filters do not apply to a `subforum` title scan; omit `subforum` for native search |
 | `SESSION_BUSY` | Stop the other owner or use a distinct `UC_DATA_DIR` |
 | `BROWSER_START_FAILED` | Check Chrome path, profile ownership and the local executable |
 | `BROWSER_NOT_ATTACHABLE` | Start the explicitly selected Chrome/Thorium with its loopback debugging arguments, or unset `UC_ATTACH_PROFILE_DIR` to use a dedicated profile |
@@ -291,33 +330,47 @@ If a client is terminated forcefully, its browser process may survive. The next 
 ## Validation
 
 ```sh
+npm ci
 npm run check
 npm test
 npm run build
+```
+
+The current suite has **86 tests**. CI runs these checks and a package dry run
+on Windows and Linux with Node.js 22 and 24. Tests use synthetic vBulletin
+fixtures and exercise access-state detection, directory hierarchy, saved-search
+continuation, page coverage, offline persistence, URL restrictions and actual
+stdio MCP initialization/tool/resource/prompt calls.
+
+Live tests are opt-in and use the browser/session settings from their process
+environment. Choose the check appropriate for the configured engine:
+
+```sh
 npm run test:live
 # Keeps the window available for manual verification during the live check:
 npm run test:live -- --interactive
 # Exercise public reads through an actual stdio MCP client:
 npm run test:live:mcp -- --interactive
-# Verify two separate MCP connections reuse the configured browser, then try Rob Run:
+# With a configured signed-in headless profile, test catalogue and search continuation:
+npm run test:live:catalog -- --require-headless --require-login --wait-rate-limit
+# Chromium only: verify two connections reuse a still-running browser:
 npm run test:session
 ```
 
-Unit/integration tests cover original vBulletin fixtures, access-state detection, page coverage, offline index persistence/corruption, URL restrictions, output limits and actual stdio MCP initialization/tool/resource/prompt calls. CI runs offline checks on Windows and Linux.
+Dated live observations from **2026-12-05**:
 
-An interactive live check on **2026-12-05**, using the site's ordinary verification in a dedicated installed Chrome, read **107 board links**, **35 thread links** from a real board listing, and **20 posts** from a real thread. Public directory/listing/thread tools and offline search were also exercised through an actual stdio MCP client; the local index retained 20 source posts. Native search then displayed the forum's sign-in/permissions page. That initial check did not validate signed-in search or live member-only attachment access. The live checks do not store forum bodies, credentials or browser profiles in this repository.
+| Check | Observed result |
+| --- | --- |
+| Guest Camoufox public reads | 107 primary board rows, 35 thread links and 20 posts; member search correctly identified as `LOGIN_REQUIRED` |
+| Signed-in profile persistence | Native `Rob Run` search succeeded after closing Camoufox and starting a new stdio MCP process |
+| Signed-in headless directory | 8 category groups and 239 boards, including 126 inline child boards; 247 directory nodes total |
+| Signed-in headless search | Pages 1 and 2 each returned HTTP 200 and 20 matches; continuation honored a 60-second cooldown |
 
-A subsequent session-reuse check on the same date verified that a second MCP process reattached to the still-running Chrome with **zero navigations**. An existing clearance cookie was present, but no forum login was present and the search page still requested verification. An opt-in attachment test also reused the existing **Thorium 138.0.7204.303** profile across two MCP processes, preserving its forum-login and clearance cookie metadata without copying cookies. A native `Rob Run` submission still requested verification; after it completed, the site returned the search form rather than results. That form is now explicitly distinguished from a successful empty search. These checks confirm session reuse, not uninterrupted site admission or validated search results.
+The [browser-trial record](docs/browser-driver-trials.md) preserves the earlier
+Chromium/Thorium challenge results and the separately authorized local account
+transfer. That operation is not a server cookie-import feature. No credentials,
+cookies or live HTML are committed. Member-only attachment downloads and future
+site admission are not established by these checks.
 
-A later account-enabled Camoufox check on the same date validated native
-`Rob Run` title search using `method: forum_search_form`. A user-authorized,
-one-time local operation moved only two persistent forum-account cookies from
-Thorium into the dedicated Camoufox profile; it did not transfer Cloudflare
-clearance or export browser databases. Sign-in and native search both survived
-closing Camoufox and starting a fresh stdio MCP process, without another import
-or manual verification. Each search parsed **20 matches on page 1**, returned
-the requested 10, and reported additional pages and no coverage errors. Later
-pages and member-only attachment downloads were not checked in this test.
-This local operation is not an MCP cookie-import tool.
-
-See [docs/design.md](docs/design.md) for the function analysis and architecture. Contributions use [Conventional Commits](CONTRIBUTING.md). This is a new implementation, not a fork of another MCP project. MIT licensed.
+MIT licensed. Project maintenance and support belong to this repository;
+UnknownCheats does not publish or support this MCP server.

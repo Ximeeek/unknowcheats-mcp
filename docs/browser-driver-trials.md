@@ -1,10 +1,24 @@
 # Alternative browser trials
 
+This is a validation record for the independent, unofficial `unknowcheats-mcp`
+project, not a report issued or endorsed by UnknownCheats. Documentation reviewed
+**2026-12-05**. Setup and supported tools are in the [README](../README.md).
+
 These are bounded live observations from **2026-12-05**, not a guarantee of
 Cloudflare admission or a benchmark of browser detection. The probes ran on the
 local Windows desktop with no proxy configured by the probe, no user-agent
 override and no automated verification interaction. No cookies, credentials or
 forum HTML were saved in this repository.
+
+## Latest validated state
+
+The current server exposes **23 tools**. Its signed-in Camoufox profile was
+tested headless for a directory containing **8 categories and 239 boards** and
+for native `Rob Run` result pages 1 and 2, each with **20 matches and HTTP 200**.
+Continuation succeeded after honoring a 60-second rate-limit response. The
+earlier guest/visible trials below are retained as dated observations, not the
+current member-search outcome. The offline suite contains **86 tests**; CI
+covers Windows/Linux and Node.js 22/24.
 
 ## Patchright
 
@@ -41,7 +55,7 @@ verification interaction:
 | `other-fps-games/178856-dead-daylight.html` | 200 | 20 posts |
 | `search.php` | 403 | No advanced search form |
 
-A subsequent check through a real **stdio MCP client** discovered 21 declared
+A subsequent check of the earlier server through a real **stdio MCP client** discovered 21 declared
 tools and exercised directory/listing/thread reads and offline search. The bounded thread
 response returned two posts from a page containing 20 and reported complete
 requested-page coverage. Native `Rob Run` search returned `PAGE_UNAVAILABLE`
@@ -85,6 +99,19 @@ search and continuation to page 2 each returned HTTP 200 and 20 parsed matches.
 The first continuation was rate-limited; the same existing-result read succeeded
 after the requested 60-second pause. No manual verification or automatic visible
 fallback occurred. The local MCP configuration now sets `UC_HEADLESS=true`.
+
+The repeatable check, with the configured browser environment applied to its
+process, is:
+
+```sh
+npm run test:live:catalog -- --require-headless --require-login --wait-rate-limit
+```
+
+The server's portable default remains visible for
+setup; attaching a running personal Chromium browser preserves its own mode.
+Recovery from a later headless challenge uses visible `auth` with the same
+profile/settings, followed by a headless reconnect. No visible fallback starts
+automatically.
 
 ## Integration constraints
 

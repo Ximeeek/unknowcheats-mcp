@@ -1,5 +1,10 @@
 # UnknownCheats MCP and challenge-library review
 
+This review belongs to the independent, unofficial `unknowcheats-mcp` project.
+It is not published, maintained or endorsed by UnknownCheats. Refer to the
+[README](../README.md#project-status-and-documentation) for the current server
+and documentation map; the external projects below are research references.
+
 Reviewed **2026-12-05**. Repository claims, inspected source, and local live
 results are separate evidence. No third-party MCP or solver was executed, no
 verification widget was automated, and no source project was forked or copied
@@ -53,8 +58,9 @@ this was not an execution test of every topic repository.
 | [EzSolver](https://github.com/ismoiloffS/EzSolver/blob/5eefb0043825389d7b93664295803da95328a79b/solver.py#L103) | Keeps a browser running, replaces DOM content and automates widget clicks. | Persistent processes are useful for session continuity, but replacement DOM/token extraction is a different operation from reading the real forum. Its README also says a token does not guarantee server acceptance. |
 | [cloudflare-turnstile-reversed](https://github.com/CircuitSavage/cloudflare-turnstile-reversed/blob/e517fc489d9457e8cb5df3028ddd727de0964a5b/README.md#L43) | Challenge research and parameter capture; the optional solve path calls an external API with a key. | Not a demonstrated self-contained free native-search solution. |
 
-The inspected sources provide no verified native `Rob Run` search result on
-UnknownCheats. The topic label itself is not a compatibility or success test.
+The inspected third-party sources provide no verified native `Rob Run` search
+result on UnknownCheats. This server's separate signed-in validation is recorded
+below. The topic label itself is not a compatibility or success test.
 
 Cloudflare documents [two different artifacts](https://developers.cloudflare.com/cloudflare-challenges/concepts/clearance/):
 a browser/device-bound clearance cookie and a Turnstile response token. A
@@ -97,3 +103,19 @@ Cloudflare clearance was not transferred. No manual verification interaction
 was needed in those two search checks. This is evidence for that account and
 profile, not a guarantee against future site checks or a result produced by the
 third-party projects reviewed above.
+
+## Current implementation after the review
+
+The maintained interface now has 23 tools, including `forum_catalog` and
+`continue_search`, and 86 automated tests. The
+[headless follow-up](browser-driver-trials.md#headless-catalogue-and-search)
+validated 8 category groups, 239 boards, and the first two native `Rob Run`
+result pages. A rate-limited continuation succeeded after its 60-second pause.
+No manual verification interaction or automatic visible fallback was used in
+that check. The [capability assessment](agent-capabilities.md) distinguishes
+implemented navigation from proposed extensions.
+
+These later local results do not validate the unavailable third-party
+repositories, establish official support from the forum, or guarantee that a
+future request will avoid a site check. Persistent forum login and Cloudflare
+clearance remain separate evidence.
