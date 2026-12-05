@@ -28,7 +28,7 @@ async function main() {
     return;
   }
   if (command === 'auth') {
-    if (config.headless) throw new Error('auth needs a visible Chrome window. Set UC_HEADLESS=false.');
+    if (config.headless) throw new Error('auth needs a visible browser window. Set UC_HEADLESS=false for this one-time sign-in/verification, then restore headless for MCP.');
     const session = new BrowserSession(config);
     let stopped = false;
     process.once('SIGINT', () => { stopped = true; });

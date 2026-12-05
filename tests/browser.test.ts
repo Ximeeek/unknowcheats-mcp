@@ -93,6 +93,28 @@ test('a main-frame challenge header is recognized even without an English challe
   assert.equal((await session.status()).state, 'challenge');
 });
 
+test('headless verification reports recovery without switching to a visible browser', async () => {
+  const session = new BrowserSession(loadConfig({ UC_HEADLESS: 'true', UC_CHALLENGE_WAIT_MS: '0' }));
+  Object.assign(session, { lastStatus: 403, lastCloudflareChallenge: true, page: {
+    isClosed: () => false, content: async () => '<title>Request paused</title>',
+    url: () => 'https://www.unknowncheats.me/forum/',
+  } });
+  const result = await session.status();
+  assert.equal(result.state, 'challenge');
+  assert.equal(result.headless, true);
+  assert.match(result.guidance!, /UC_HEADLESS=false/);
+  assert.match(result.guidance!, /No visible window/);
+  Object.assign(session, { browser: { isConnected: () => true } });
+  await assert.rejects(session.read('https://www.unknowncheats.me/forum/', true), error => {
+    const failure = error as { code: string; message: string; details: { headless: boolean; automaticVisibleFallback: boolean } };
+    assert.equal(failure.code, 'CHALLENGE_REQUIRED');
+    assert.equal(failure.details.headless, true);
+    assert.equal(failure.details.automaticVisibleFallback, false);
+    assert.match(failure.message, /UC_HEADLESS=false/);
+    return true;
+  });
+});
+
 test('session inspection tolerates transient navigation while Chrome changes documents', async () => {
   const session = new BrowserSession(loadConfig());
   let reads = 0;

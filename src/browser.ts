@@ -293,9 +293,13 @@ export class BrowserSession {
     }
     if (state === 'challenge') {
       this.pendingChallengeUrl = snapshot.url;
-      throw new ForumError('CHALLENGE_REQUIRED', 'Complete the normal Cloudflare verification in the connected browser window, then retry. No challenge bypass is attempted.', { url: snapshot.url, headless: this.config.headless });
+      throw new ForumError('CHALLENGE_REQUIRED', this.config.headless
+        ? 'This headless session requires site verification. Stop this MCP session, run auth once with UC_HEADLESS=false using the same browser profile, then restart headless. No visible browser is opened automatically.'
+        : 'Complete the normal Cloudflare verification in the connected browser window, then retry. No challenge bypass is attempted.', { url: snapshot.url, headless: this.config.headless, automaticVisibleFallback: false });
     }
-    if (state === 'login_required') throw new ForumError('LOGIN_REQUIRED', 'This forum page requires sign-in. Use open_session, sign in in the connected browser window, then retry.', { url: snapshot.url });
+    if (state === 'login_required') throw new ForumError('LOGIN_REQUIRED', this.config.headless
+      ? 'This headless profile requires forum sign-in. Stop this MCP session, run auth once with UC_HEADLESS=false using the same profile, then restart headless.'
+      : 'This forum page requires sign-in. Use open_session, sign in in the connected browser window, then retry.', { url: snapshot.url, headless: this.config.headless });
     if (state !== 'ok') throw new ForumError('PAGE_UNAVAILABLE', 'The forum did not return a readable page.', { url: snapshot.url, status: snapshot.status });
     // Do not accept a redirect to another host as forum content.
     forumUrl(snapshot.url);
@@ -488,7 +492,9 @@ export class BrowserSession {
       authenticationState: authentication.state,
       ...(authentication.source ? { authenticationSource: authentication.source } : {}),
       ...(authenticated ? { authenticatedFrom: authentication.source } : {}),
-      ...(!authenticated ? { guidance: authentication.state === 'guest'
+      ...(this.config.headless && (access === 'challenge' || !authenticated) ? { guidance: access === 'challenge'
+        ? 'Headless verification requires a one-time auth run with UC_HEADLESS=false and the same profile after stopping MCP. No visible window opens automatically.'
+        : 'This headless page does not establish forum sign-in. If member search is needed, stop MCP and run auth once with UC_HEADLESS=false using the same profile, then reconnect headless.' } : !authenticated ? { guidance: authentication.state === 'guest'
         ? 'The forum identifies this session as a guest. Public reads can work while member search requires sign-in in this browser. Cookie presence alone does not establish sign-in.'
         : 'The current page does not establish forum sign-in. If member-only search or downloads require sign-in, use the connected browser window and retry.' } : {}),
     };
