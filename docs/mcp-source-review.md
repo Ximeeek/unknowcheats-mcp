@@ -88,5 +88,12 @@ therefore direct the agent to the actual next step: sign in once in the
 **Camoufox profile used by the server**, then retry member search. Being signed
 in in Thorium does not sign in the separate Firefox profile.
 
-This identifies the current blocker. Signed-in native search has not yet been
-validated, and a future request can still encounter a separate Cloudflare check.
+This identified the blocker in that guest test. A later
+[signed-in Camoufox check](browser-driver-trials.md#signed-in-camoufox-follow-up)
+validated native `Rob Run` search with 20 parsed matches on the first page,
+including after a new stdio MCP process started. The account owner explicitly
+authorized a local transfer of two persistent login cookies from Thorium;
+Cloudflare clearance was not transferred. No manual verification interaction
+was needed in those two search checks. This is evidence for that account and
+profile, not a guarantee against future site checks or a result produced by the
+third-party projects reviewed above.

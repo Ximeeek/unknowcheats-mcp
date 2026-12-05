@@ -124,8 +124,10 @@ Camoufox public reads were validated without a manual verification interaction:
 **107 boards, 35 thread links and 20 posts**, followed by a real stdio MCP check.
 Native search initially returned **403**. A subsequent source review/live check
 identified a forum permission page for a **guest**; the fixed parser now reports
-**`LOGIN_REQUIRED`**. Sign in in this Camoufox profile before retrying member
-search. Successful signed-in `Rob Run` search has not been validated. See
+**`LOGIN_REQUIRED`**. After a user-authorized local transfer of account login,
+signed-in `Rob Run` search succeeded through the actual stdio MCP connection:
+**20 matches on the first page, HTTP 200**, without manual verification. A new
+MCP process retained sign-in and repeated the search without another import. See
 [browser trials](docs/browser-driver-trials.md) and the
 [MCP source review](docs/mcp-source-review.md).
 
@@ -275,8 +277,19 @@ npm run test:session
 
 Unit/integration tests cover original vBulletin fixtures, access-state detection, page coverage, offline index persistence/corruption, URL restrictions, output limits and actual stdio MCP initialization/tool/resource/prompt calls. CI runs offline checks on Windows and Linux.
 
-An interactive live check on **2026-12-05**, using the site's ordinary verification in a dedicated installed Chrome, read **107 board links**, **35 thread links** from a real board listing, and **20 posts** from a real thread. Public directory/listing/thread tools and offline search were also exercised through an actual stdio MCP client; the local index retained 20 source posts. Native search then displayed the forum's sign-in/permissions page. Signed-in search and live member-only attachment access were not validated with an account. The live checks do not store forum bodies, credentials or browser profiles in this repository.
+An interactive live check on **2026-12-05**, using the site's ordinary verification in a dedicated installed Chrome, read **107 board links**, **35 thread links** from a real board listing, and **20 posts** from a real thread. Public directory/listing/thread tools and offline search were also exercised through an actual stdio MCP client; the local index retained 20 source posts. Native search then displayed the forum's sign-in/permissions page. That initial check did not validate signed-in search or live member-only attachment access. The live checks do not store forum bodies, credentials or browser profiles in this repository.
 
 A subsequent session-reuse check on the same date verified that a second MCP process reattached to the still-running Chrome with **zero navigations**. An existing clearance cookie was present, but no forum login was present and the search page still requested verification. An opt-in attachment test also reused the existing **Thorium 138.0.7204.303** profile across two MCP processes, preserving its forum-login and clearance cookie metadata without copying cookies. A native `Rob Run` submission still requested verification; after it completed, the site returned the search form rather than results. That form is now explicitly distinguished from a successful empty search. These checks confirm session reuse, not uninterrupted site admission or validated search results.
+
+A later account-enabled Camoufox check on the same date validated native
+`Rob Run` title search using `method: forum_search_form`. A user-authorized,
+one-time local operation moved only two persistent forum-account cookies from
+Thorium into the dedicated Camoufox profile; it did not transfer Cloudflare
+clearance or export browser databases. Sign-in and native search both survived
+closing Camoufox and starting a fresh stdio MCP process, without another import
+or manual verification. Each search parsed **20 matches on page 1**, returned
+the requested 10, and reported additional pages and no coverage errors. Later
+pages and member-only attachment downloads were not checked in this test.
+This local operation is not an MCP cookie-import tool.
 
 See [docs/design.md](docs/design.md) for the function analysis and architecture. Contributions use [Conventional Commits](CONTRIBUTING.md). This is a new implementation, not a fork of another MCP project. MIT licensed.

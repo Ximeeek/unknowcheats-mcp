@@ -53,12 +53,28 @@ the 403 as a forum permission response for a guest, rather than an observed
 interactive challenge. A broad cell-ID check had hidden that notice from access
 detection; a `forumjump` regression fixture now covers that failure. After the
 parser fix, the live MCP call reports
-`LOGIN_REQUIRED`; public reads still pass. This supersedes the earlier generic
-classification without claiming that signed-in native search has been tested.
+`LOGIN_REQUIRED`; public reads still pass. This superseded the earlier generic
+classification; that guest check did not test signed-in native search.
 
 The Camoufox and Patchright profiles were different. These observations do not
 isolate one causal difference between the drivers or compare their general
 success rates.
+
+## Signed-in Camoufox follow-up
+
+On **2026-12-05**, the account owner requested a local transfer from Thorium to
+Camoufox. Two persistent forum-account cookies were transferred in memory into
+the dedicated Firefox context. Cloudflare clearance was not transferred, no
+cookie database was copied, and no cookie values were logged or committed.
+Camoufox then reported `signed_in` from the forum's page session marker.
+
+Native title search for **`Rob Run`**, sorted by latest post, returned HTTP 200
+with **20 parsed matches on page 1**, 10 returned results, no coverage errors
+and more pages available. It used `method: forum_search_form`. After closing
+that context, a fresh **stdio MCP process** retained the account login and
+repeated the same successful search without reimporting cookies. Neither test
+required a manual verification interaction. Only the first result page was
+requested; this establishes the tested signed-in search and profile persistence.
 
 ## Integration constraints
 

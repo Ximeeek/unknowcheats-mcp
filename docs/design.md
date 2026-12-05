@@ -39,8 +39,8 @@ not parsed as a completed forum page. The context closes on disconnect and its
 profile remains; keep-open and Chromium attachment options are rejected for
 this engine. Managed downloads report an explicit unsupported-backend error.
 Startup failures close an already-created context and release its owner lock.
-The [browser trials](browser-driver-trials.md) distinguish successful public
-reads from the still-denied native search.
+The [browser trials](browser-driver-trials.md) distinguish public reads, the
+initial guest search denial and the later validated signed-in native search.
 
 Cloudflare interstitials are identified from document structure, not arbitrary words inside a post. The session waits a bounded time for the site/person, then returns an actionable state while keeping Chrome open. The next read can consume the manually verified page. Main-frame statuses are tracked through redirects and DOM reads tolerate transient navigation. Public tool URLs use a read endpoint/action allowlist, and the final document is validated again. Chrome traffic is not intercepted or rewritten, so its ordinary network stack and cache remain active.
 
