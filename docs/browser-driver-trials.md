@@ -48,6 +48,14 @@ requested-page coverage. Native `Rob Run` search returned `PAGE_UNAVAILABLE`
 with status 403; no native search results were obtained. This generic denial
 does not identify its cause or prove that a signed-in session would be admitted.
 
+A follow-up [MCP source review and live check](mcp-source-review.md) identified
+the 403 as a forum permission response for a guest, rather than an observed
+interactive challenge. A broad cell-ID check had hidden that notice from access
+detection; a `forumjump` regression fixture now covers that failure. After the
+parser fix, the live MCP call reports
+`LOGIN_REQUIRED`; public reads still pass. This supersedes the earlier generic
+classification without claiming that signed-in native search has been tested.
+
 The Camoufox and Patchright profiles were different. These observations do not
 isolate one causal difference between the drivers or compare their general
 success rates.

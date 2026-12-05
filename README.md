@@ -74,7 +74,13 @@ The `auth` command owns the profile until you press Ctrl+C. With the default kee
 
 Sign in directly in this dedicated Chrome window. Select the site's **Remember Me** option if you want its ordinary persistent login. Keep using the same `UC_DATA_DIR`. The MCP does not import or extract cookies from a personal browser. With `UC_KEEP_BROWSER_ALIVE=true`, disconnecting/reconnecting MCP preserves Chrome itself, including cookies that exist only for the lifetime of the browser session.
 
-`session_status` reports `reusedBrowser`, `authenticated`, and cookie **presence/expiry only**. `authenticated` comes from the page's signed-in navigation, never merely from cookie presence. A Cloudflare clearance cookie can exist while the site still asks for verification; login cookies and Cloudflare clearance serve different purposes. A saved cookie cannot promise permanent access.
+`session_status` reports `reusedBrowser`, `authenticated`, `authenticationState`
+(`signed_in`, `guest`, or `unknown`), and cookie **presence/expiry only**. Sign-in
+comes from the page's session marker or logout navigation, never merely from
+cookie presence; no marker values are returned. `authenticationSource` names
+the evidence. A Cloudflare clearance cookie can exist while the site still asks
+for verification; login cookies and Cloudflare clearance serve different
+purposes. A saved cookie cannot promise permanent access.
 
 For ordinary reads, the server can issue a same-origin HTML request **inside the existing forum tab**, with Chrome's own credentials and network stack. This avoids navigating away from a working page. It never exports cookies to another HTTP client. If that request returns an interstitial, Chrome navigates normally so the site can perform its check. Requests are still paced; rate-limit cooldowns survive an MCP reconnection to the same browser.
 
@@ -116,8 +122,12 @@ The debugging arguments must be present whenever you start this browser for MCP 
 
 Camoufox public reads were validated without a manual verification interaction:
 **107 boards, 35 thread links and 20 posts**, followed by a real stdio MCP check.
-Native search still returned **403**, so this is not a claim of successful
-`Rob Run` search or member-only access. See [browser trials](docs/browser-driver-trials.md).
+Native search initially returned **403**. A subsequent source review/live check
+identified a forum permission page for a **guest**; the fixed parser now reports
+**`LOGIN_REQUIRED`**. Sign in in this Camoufox profile before retrying member
+search. Successful signed-in `Rob Run` search has not been validated. See
+[browser trials](docs/browser-driver-trials.md) and the
+[MCP source review](docs/mcp-source-review.md).
 
 The runtime is separate because `camoufox 0.5.9` requires an older Playwright
 peer than this server. On Windows, install the tested versions outside the repo:
@@ -232,7 +242,7 @@ The index uses bounded atomic JSON snapshots, up to 5,000 documents, Unicode nor
 | Code | Action |
 | --- | --- |
 | `CHALLENGE_REQUIRED` | Complete the normal verification in the existing Chrome window, then retry |
-| `LOGIN_REQUIRED` | Sign in manually in the dedicated window, then retry |
+| `LOGIN_REQUIRED` | The forum returned a sign-in/permissions page. Sign in in the configured browser profile, then retry; a separate browser's login does not apply |
 | `SEARCH_UNAVAILABLE` | Check sign-in or use a bounded `browse_subforum` scan |
 | `SESSION_BUSY` | Stop the other owner or use a distinct `UC_DATA_DIR` |
 | `BROWSER_START_FAILED` | Check Chrome path, profile ownership and the local executable |

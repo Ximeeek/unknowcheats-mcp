@@ -44,6 +44,15 @@ reads from the still-denied native search.
 
 Cloudflare interstitials are identified from document structure, not arbitrary words inside a post. The session waits a bounded time for the site/person, then returns an actionable state while keeping Chrome open. The next read can consume the manually verified page. Main-frame statuses are tracked through redirects and DOM reads tolerate transient navigation. Public tool URLs use a read endpoint/action allowlist, and the final document is validated again. Chrome traffic is not intercepted or rewritten, so its ordinary network stack and cache remain active.
 
+Access detection requires numeric forum/post/thread IDs; navigation cells such
+as `forumjump` do not establish forum content. This keeps a guest permissions
+page distinguishable from a generic 403 or an active challenge. The documented
+`cf-mitigated: challenge` header is retained as a boolean through navigation,
+reconnected-document checkpoints and browser reads. Background detection
+scripts alone do not establish a challenge. Authentication diagnostics use
+non-post session markers or logout links and report only state/source, never
+marker values; cookie presence is separate evidence.
+
 Search fills the actual advanced form and clicks its search button, keeping fields scoped to that form rather than unrelated navbar searches or preference controls. Its anti-CSRF token remains in the browser and is never serialized into a tool result. Pending searches can consume verified results without another POST. If verification instead returns the empty advanced form, the next call submits the original query once; a form that still returns without results is a search failure. Unknown result markup is reported explicitly, not treated as an empty successful search. Browsing and search retain partial-page errors rather than presenting incomplete results as a complete crawl. Session limits stop repeated failed requests; no challenge-solving or identity-rotation fallback exists.
 
 `browser-read.ts` makes bounded same-origin HTML requests from within a readable forum document, using Chrome's own credentials. It revalidates cache entries and reports the real request timestamp. It does not follow fetch redirects or replace Chrome's cookie store with copied tokens. If a response needs normal document verification, the ordinary navigation path displays it. Existing readable documents may be reused without relabeling their navigation timestamp; ordinary `fresh=true` reads revalidate instead. A completed verification is consumed once before another request.
