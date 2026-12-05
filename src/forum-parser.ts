@@ -111,7 +111,8 @@ export function identifyAccess(html: string, url: string, status = 200): AccessS
     /just a moment|attention required|verify (?:you are|that you are) human|checking your browser/i.test(heading)
     || $('form#challenge-form, #cf-challenge-running, #challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"]').length > 0
   )) return 'challenge';
-  const notices = inline($('.standard_error, .error, .blockrow, .vb_error, #error, .panel').text());
+  // Classic permission pages can use only a generic tborder/alt1 table.
+  const notices = inline($('.standard_error, .error, .blockrow, .vb_error, #error, .panel').text() || (!hasForumContent ? $('body').text() : ''));
   if (!hasForumContent && /too many requests|try again in \d+ seconds|must wait \d+ seconds/i.test(notices)) return 'rate_limited';
   if (!hasForumContent && (
     /not logged in|do not have permission|must (?:be logged in|log in|login)|please (?:log in|login) to/i.test(notices)

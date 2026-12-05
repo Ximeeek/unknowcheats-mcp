@@ -252,7 +252,11 @@ export class BrowserSession {
 
   async openSession(input = FORUM_HOME): Promise<SessionStatus> {
     return this.withPage(async page => {
-      try { await this.navigateInPage(page, input); }
+      try {
+        const snapshot = await this.navigateInPage(page, input);
+        for (const url of new Set([forumUrl(input), snapshot.url])) this.cache.set(url, { snapshot, expiresAt: Date.now() + this.config.cacheTtlMs });
+        while (this.cache.size > this.config.maxCachePages) this.cache.delete(this.cache.keys().next().value!);
+      }
       catch (error) { if (!(error instanceof ForumError) || !['CHALLENGE_REQUIRED', 'LOGIN_REQUIRED', 'PAGE_UNAVAILABLE'].includes(error.code)) throw error; }
       return this.statusInPage(page);
     });

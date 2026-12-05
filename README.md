@@ -157,10 +157,12 @@ npm run build
 npm run test:live
 # Keeps the window available for manual verification during the live check:
 npm run test:live -- --interactive
+# Exercise public reads through an actual stdio MCP client:
+npm run test:live:mcp -- --interactive
 ```
 
 Unit/integration tests cover original vBulletin fixtures, access-state detection, page coverage, offline index persistence/corruption, URL restrictions, output limits and actual stdio MCP initialization/tool/resource/prompt calls. CI runs offline checks on Windows and Linux.
 
-An interactive live check on **2026-12-05**, using the site's ordinary verification in a dedicated installed Chrome, read **107 board links**, **35 thread links** from a real board listing, and **20 posts** from a real thread. This validates public reading on that session. Member-only native search and attachment permissions require a signed-in account and are separately constrained by the site. The live check does not store forum bodies, credentials or browser profiles in this repository.
+An interactive live check on **2026-12-05**, using the site's ordinary verification in a dedicated installed Chrome, read **107 board links**, **35 thread links** from a real board listing, and **20 posts** from a real thread. Public directory/listing/thread tools and offline search were also exercised through an actual stdio MCP client; the local index retained 20 source posts. Native search then displayed the forum's sign-in/permissions page. Signed-in search and live member-only attachment access were not validated with an account. The live checks do not store forum bodies, credentials or browser profiles in this repository.
 
 See [docs/design.md](docs/design.md) for the function analysis and architecture. Contributions use [Conventional Commits](CONTRIBUTING.md). This is a new implementation, not a fork of another MCP project. MIT licensed.

@@ -21,6 +21,8 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<E
     while (Date.now() < deadline) {
       await delay(1000);
       const status = (await client.callTool({ name: 'session_status', arguments: {} })).structuredContent as Envelope;
+      if (status.data?.state === 'login_required') return { ok: false, error: { code: 'LOGIN_REQUIRED', message: 'Verification completed; this forum function requires a signed-in account.' } };
+      if (status.data?.state === 'not_started') throw new Error('The verification window was closed before this operation finished');
       if (status.data?.state === 'ready') break;
     }
     if (Date.now() >= deadline) throw new Error('Manual verification timeout');
@@ -46,7 +48,9 @@ try {
   const indexed = await call('search_index', { query: 'Dead', limit: 3 });
   assert(indexed.ok && indexed.data!.totalMatches > 0);
   summary.offlineSearch = { matches: indexed.data!.totalMatches };
-  const search = await call('search_forum', { query: 'Rob Run', titleOnly: true, maxPages: 1, limit: 5 });
+  // Native/member search is optional in the public-read smoke test. Do not
+  // request another verification just to establish account-only permissions.
+  const search = (await client.callTool({ name: 'search_forum', arguments: { query: 'Rob Run', titleOnly: true, maxPages: 1, limit: 5 } }, undefined, { timeout: 180_000 })).structuredContent as Envelope;
   summary.nativeSearch = search.ok ? { ok: true, method: search.data!.method, results: search.data!.results.length, errors: search.data!.coverage.errors } : { ok: false, error: search.error };
   summary.ok = true;
 } catch (error) {

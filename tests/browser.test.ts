@@ -45,3 +45,22 @@ test('session inspection tolerates transient navigation while Chrome changes doc
   assert.equal((await session.status()).state, 'ready');
   assert.equal(reads, 2);
 });
+
+test('open_session retains its successful page for the next ordinary read without a second navigation', async () => {
+  const session = new BrowserSession(loadConfig());
+  const html = '<title>Forum</title><table><td id="f1">A board</td></table>';
+  let navigations = 0;
+  Object.assign(session, {
+    page: { isClosed: () => false, content: async () => html, url: () => 'https://www.unknowncheats.me/forum/index.php' },
+    browser: { isConnected: () => true },
+    navigateInPage: async () => {
+      navigations++;
+      return { url: 'https://www.unknowncheats.me/forum/index.php', html, title: 'Forum', status: 200, fetchedAt: '2026-12-05T00:00:00.000Z', fromCache: false };
+    },
+  });
+  assert.equal((await session.openSession()).state, 'ready');
+  const snapshot = await session.read('https://www.unknowncheats.me/forum/');
+  assert.equal(navigations, 1);
+  assert.equal(snapshot.fromCache, true);
+  assert.equal(snapshot.fetchedAt, '2026-12-05T00:00:00.000Z');
+});
