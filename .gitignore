@@ -8,6 +8,8 @@ coverage/
 *.tsbuildinfo
 .uc-mcp/
 chrome-profile/
+camoufox-profile/
+camoufox-runtime/
 downloads/
 local-index.json*
 browser-state.json*

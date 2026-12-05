@@ -6,11 +6,12 @@ import { loadConfig, findChrome } from './config.js';
 import { errorResult } from './errors.js';
 import { createServer } from './server.js';
 import { forumUrl } from './urls.js';
+import { camoufoxRuntime } from './camoufox.js';
 
 async function main() {
   const command = process.argv[2] ?? 'serve';
   if (['--help', '-h', 'help'].includes(command)) {
-    console.log(`unknowcheats-mcp\n\n  serve                 MCP over stdio (default)\n  auth [forum-url]      Open or attach a browser for normal verification/sign-in\n  doctor                Print local configuration and browser discovery\n\nManaged Chrome stays open across MCP connections by default. Set\nUC_KEEP_BROWSER_ALIVE=false to close it on disconnect, or use close_session.\nUC_ATTACH_PROFILE_DIR explicitly attaches an already running Chrome/Thorium\nprofile with a loopback debugging endpoint. It is never closed by this server.\nEnvironment: UC_DATA_DIR, UC_CHROME_PATH, UC_HEADLESS, UC_BROWSER_FETCH,\nUC_CHALLENGE_WAIT_MS, UC_REQUEST_INTERVAL_MS, UC_CACHE_TTL_MS.\nSee README.md for details. No CAPTCHA bypass or cookie export.`);
+    console.log(`unknowcheats-mcp\n\n  serve                 MCP over stdio (default)\n  auth [forum-url]      Open or attach a browser for normal verification/sign-in\n  doctor                Print local configuration and browser discovery\n\nManaged Chrome stays open across MCP connections by default. Set\nUC_KEEP_BROWSER_ALIVE=false to close it on disconnect, or use close_session.\nUC_ATTACH_PROFILE_DIR explicitly attaches an already running Chrome/Thorium\nprofile with a loopback debugging endpoint. It is never closed by this server.\nUC_BROWSER_ENGINE=camoufox selects a separate optional Firefox runtime.\nSet UC_CAMOUFOX_RUNTIME_DIR and UC_CAMOUFOX_EXECUTABLE after setup.\nEnvironment: UC_DATA_DIR, UC_CHROME_PATH, UC_HEADLESS, UC_BROWSER_FETCH,\nUC_CHALLENGE_WAIT_MS, UC_REQUEST_INTERVAL_MS, UC_CACHE_TTL_MS.\nSee README.md for details. No CAPTCHA bypass or cookie export.`);
     return;
   }
   const config = loadConfig();
@@ -18,7 +19,12 @@ async function main() {
     let chrome: string | undefined;
     let discoveryError: string | undefined;
     try { chrome = findChrome(config); } catch (error) { discoveryError = errorResult(error).message; }
-    console.log(JSON.stringify({ node: process.version, chrome, discoveryError, dataDir: config.dataDir, browserOwnership: config.attachProfileDir ? 'attached' : 'managed', attachProfileDir: config.attachProfileDir, headless: config.headless, keepBrowserAlive: config.keepBrowserAlive, browserFetch: config.browserFetch, normalBrowser: true, challengeBypass: false }, null, 2));
+    let camoufox: unknown;
+    if (config.browserEngine === 'camoufox') {
+      try { camoufox = { ...camoufoxRuntime(config), executable: config.camoufoxExecutable }; }
+      catch (error) { camoufox = { error: errorResult(error) }; }
+    }
+    console.log(JSON.stringify({ node: process.version, browserEngine: config.browserEngine, chrome, discoveryError, camoufox, dataDir: config.dataDir, browserOwnership: config.attachProfileDir ? 'attached' : 'managed', attachProfileDir: config.attachProfileDir, headless: config.headless, keepBrowserAlive: config.keepBrowserAlive, browserFetch: config.browserFetch, normalBrowser: config.browserEngine === 'chromium', challengeBypass: false }, null, 2));
     return;
   }
   if (command === 'auth') {
@@ -30,7 +36,7 @@ async function main() {
     try {
       const status = await session.openSession(process.argv[3] ? forumUrl(process.argv[3]) : undefined);
       console.log(JSON.stringify(status, null, 2));
-      console.error(`Use the connected browser window for verification or sign-in. Press Ctrl+C to release it to the MCP client. ${config.attachProfileDir || config.keepBrowserAlive ? 'The browser stays open with session cookies intact.' : 'Managed Chrome closes; persistent profile data is retained.'}`);
+      console.error(`Use the connected browser window for verification or sign-in. Press Ctrl+C to release it to the MCP client. ${config.attachProfileDir || config.keepBrowserAlive ? 'The browser stays open with session cookies intact.' : 'The managed browser closes; persistent profile data is retained.'}`);
       while (!stopped && (await session.status()).state !== 'not_started') await delay(1000);
     } finally { await session.close(); }
     return;

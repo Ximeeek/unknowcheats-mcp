@@ -1,7 +1,7 @@
 {
   "name": "@ximeeek/unknowcheats-mcp",
   "version": "0.1.0",
-  "description": "Browser-session MCP server for reading and researching UnknownCheats without challenge bypasses.",
+  "description": "MCP server for reading and researching UnknownCheats through persistent browser sessions.",
   "license": "MIT",
   "type": "module",
   "engines": {

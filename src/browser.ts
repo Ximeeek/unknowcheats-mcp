@@ -12,6 +12,7 @@ import { FORUM_HOME, forumUrl, publicUrl } from './urls.js';
 import { downloadInChrome, attachmentUrl } from './download.js';
 import { readInBrowser } from './browser-read.js';
 import { isForumDocument, sameForumPage, summarizeCookies, type CookieSummary } from './session-evidence.js';
+import { launchCamoufox } from './camoufox.js';
 
 export interface PageSnapshot {
   url: string;
@@ -32,6 +33,7 @@ export interface SessionStatus {
   guidance?: string;
   keepBrowserAlive?: boolean;
   browserOwnership?: 'managed' | 'attached';
+  browserEngine?: Config['browserEngine'];
   reusedBrowser?: boolean;
   cookies?: CookieSummary | { available: false };
   authenticatedFrom?: 'page_logout_link';
@@ -106,38 +108,44 @@ export class BrowserSession {
     if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
     if (this.page && !this.page.isClosed() && this.browser?.isConnected()) return this.page;
     if (!this.ownsLock) await this.lock();
-    const profile = this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile');
-    if (!this.config.attachProfileDir) await mkdir(profile, { recursive: true, mode: 0o700 });
     try {
-      // A personal profile is attached only when explicitly selected in config.
-      this.browser = await this.connectFromPortFile(profile);
-      this.reusedBrowser = !!this.browser;
-      if (!this.browser && this.config.attachProfileDir) {
-        throw new ForumError('BROWSER_NOT_ATTACHABLE', 'The selected Chrome/Thorium profile is not exposing a local debugging endpoint. Start that browser once with --remote-debugging-port=0 and --remote-debugging-address=127.0.0.1 using the same --user-data-dir, then retry. Existing browser processes are never stopped automatically.', { profileDirectory: profile });
-      }
-      if (!this.browser) {
-        await unlink(path.join(profile, 'DevToolsActivePort')).catch(() => {});
-        const args = [
-          `--user-data-dir=${profile}`,
-          '--remote-debugging-port=0',
-          '--remote-debugging-address=127.0.0.1',
-          '--no-first-run', '--no-default-browser-check',
-          ...(this.config.headless ? ['--headless=new'] : []),
-          'about:blank',
-        ];
-        this.child = spawn(findChrome(this.config), args, { stdio: 'ignore', windowsHide: this.config.headless, detached: this.config.keepBrowserAlive });
-        let launchError: Error | undefined;
-        this.child.on('error', error => { launchError = error; });
-        const deadline = Date.now() + this.config.browserStartTimeoutMs;
-        while (Date.now() < deadline && !this.closing) {
-          if (launchError) throw launchError;
-          this.browser = await this.connectFromPortFile(profile);
-          if (this.browser) break;
-          await delay(200);
+      if (this.config.browserEngine === 'camoufox') {
+        this.context = await launchCamoufox(this.config);
+        this.browser = this.context.browser() ?? undefined;
+        this.reusedBrowser = false;
+      } else {
+        const profile = this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile');
+        if (!this.config.attachProfileDir) await mkdir(profile, { recursive: true, mode: 0o700 });
+        // A personal profile is attached only when explicitly selected in config.
+        this.browser = await this.connectFromPortFile(profile);
+        this.reusedBrowser = !!this.browser;
+        if (!this.browser && this.config.attachProfileDir) {
+          throw new ForumError('BROWSER_NOT_ATTACHABLE', 'The selected Chrome/Thorium profile is not exposing a local debugging endpoint. Start that browser once with --remote-debugging-port=0 and --remote-debugging-address=127.0.0.1 using the same --user-data-dir, then retry. Existing browser processes are never stopped automatically.', { profileDirectory: profile });
         }
+        if (!this.browser) {
+          await unlink(path.join(profile, 'DevToolsActivePort')).catch(() => {});
+          const args = [
+            `--user-data-dir=${profile}`,
+            '--remote-debugging-port=0',
+            '--remote-debugging-address=127.0.0.1',
+            '--no-first-run', '--no-default-browser-check',
+            ...(this.config.headless ? ['--headless=new'] : []),
+            'about:blank',
+          ];
+          this.child = spawn(findChrome(this.config), args, { stdio: 'ignore', windowsHide: this.config.headless, detached: this.config.keepBrowserAlive });
+          let launchError: Error | undefined;
+          this.child.on('error', error => { launchError = error; });
+          const deadline = Date.now() + this.config.browserStartTimeoutMs;
+          while (Date.now() < deadline && !this.closing) {
+            if (launchError) throw launchError;
+            this.browser = await this.connectFromPortFile(profile);
+            if (this.browser) break;
+            await delay(200);
+          }
+        }
+        if (!this.browser) throw new ForumError('BROWSER_START_FAILED', 'Chrome did not expose its debugging endpoint in time. Check UC_CHROME_PATH and whether this dedicated profile is already open.');
+        this.context = this.browser.contexts()[0];
       }
-      if (!this.browser) throw new ForumError('BROWSER_START_FAILED', 'Chrome did not expose its debugging endpoint in time. Check UC_CHROME_PATH and whether this dedicated profile is already open.');
-      this.context = this.browser.contexts()[0];
       if (!this.context) throw new ForumError('BROWSER_START_FAILED', 'Chrome did not expose its persistent browser context.');
       this.page = this.context.pages().find(page => isForumDocument(page.url()))
         ?? (!this.config.attachProfileDir ? this.context.pages().find(page => page.url() === 'about:blank') : undefined)
@@ -159,10 +167,16 @@ export class BrowserSession {
       this.pageDownloadListener = download => { if (!this.explicitDownload) void download.cancel().catch(() => {}); };
       this.page.on('download', this.pageDownloadListener);
       this.disconnectListener = () => { this.page = undefined; this.context = undefined; this.browser = undefined; this.currentDocumentAt = undefined; this.currentDocumentUrl = undefined; };
-      this.browser.on('disconnected', this.disconnectListener);
+      this.browser?.on('disconnected', this.disconnectListener);
       await chmod(this.config.dataDir, 0o700).catch(() => {});
       return this.page;
     } catch (error) {
+      if (this.config.browserEngine === 'camoufox') {
+        await this.context?.close().catch(() => {});
+        this.context = undefined;
+        this.browser = undefined;
+        this.page = undefined;
+      }
       await this.releaseLock();
       throw error;
     }
@@ -322,7 +336,7 @@ export class BrowserSession {
     await this.throttle();
     this.metrics.navigations++;
     let response;
-    try { response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: this.config.navigationTimeoutMs }); }
+    try { response = await page.goto(url, { waitUntil: this.config.browserEngine === 'camoufox' ? 'load' : 'domcontentloaded', timeout: this.config.navigationTimeoutMs }); }
     catch (error) {
       throw new ForumError('NAVIGATION_FAILED', 'Chrome could not load the forum page.', { url, reason: error instanceof Error ? error.message.split('\n')[0] : 'navigation failed' });
     }
@@ -457,6 +471,7 @@ export class BrowserSession {
       authenticated, username, url: snapshot.url, title: snapshot.title, headless: this.config.headless,
       keepBrowserAlive: this.config.keepBrowserAlive, reusedBrowser: this.reusedBrowser, cookies,
       browserOwnership: this.config.attachProfileDir ? 'attached' : 'managed',
+      browserEngine: this.config.browserEngine,
       ...(authenticated ? { authenticatedFrom: 'page_logout_link' as const } : {}),
       ...(!authenticated ? { guidance: 'The current page does not show a signed-in navigation link. If member-only search or downloads require sign-in, use the connected browser window and retry. Cookie presence alone does not establish sign-in.' } : {}),
     };
@@ -464,7 +479,7 @@ export class BrowserSession {
 
   async status(): Promise<SessionStatus> {
     // Do not start Chrome solely to inspect status.
-    return this.queue.then(() => this.page && !this.page.isClosed() ? this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless, keepBrowserAlive: this.config.keepBrowserAlive });
+    return this.queue.then(() => this.page && !this.page.isClosed() ? this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless, keepBrowserAlive: this.config.keepBrowserAlive, browserEngine: this.config.browserEngine });
   }
 
   cacheStats() { return { pages: this.cache.size, searchResults: this.searchCache.size, ttlMs: this.config.cacheTtlMs, requests: { ...this.metrics } }; }
@@ -472,6 +487,7 @@ export class BrowserSession {
 
   async download(input: string, expectedSha256?: string) {
     if (!this.config.enableDownloads) throw new ForumError('DOWNLOADS_DISABLED', 'Set UC_ENABLE_DOWNLOADS=true in the MCP server configuration to enable explicit attachment downloads.');
+    if (this.config.browserEngine === 'camoufox') throw new ForumError('DOWNLOAD_BACKEND_UNAVAILABLE', 'Managed attachment downloads currently require the Chromium engine. Camoufox supports forum reads and passive attachment metadata.');
     const url = attachmentUrl(input);
     return this.withPage(async page => {
       await this.throttle();
@@ -496,7 +512,9 @@ export class BrowserSession {
     const browser = this.browser;
     await this.saveCheckpoint();
     this.removeListeners();
-    if (browser?.isConnected()) {
+    if (this.config.browserEngine === 'camoufox') {
+      await this.context?.close().catch(() => {});
+    } else if (browser?.isConnected()) {
       if (closeBrowser && !this.config.attachProfileDir) {
         const cdp = await browser.newBrowserCDPSession().catch(() => undefined);
         await cdp?.send('Browser.close').catch(() => {});
@@ -523,7 +541,7 @@ export class BrowserSession {
   async closeSession(): Promise<{ closed: boolean; detached: boolean; profileRetained: true }> {
     const task = this.queue.then(async () => {
       if (!this.ownsLock) await this.lock();
-      if (!this.browser?.isConnected()) this.browser = await this.connectFromPortFile(this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile'));
+      if (this.config.browserEngine !== 'camoufox' && !this.browser?.isConnected()) this.browser = await this.connectFromPortFile(this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile'));
       const connected = !!this.browser?.isConnected();
       const closed = connected && !this.config.attachProfileDir;
       await this.disconnect(true);

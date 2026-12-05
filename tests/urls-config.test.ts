@@ -32,6 +32,7 @@ test('configuration bounds pacing/timeouts and defaults to visible Chrome', () =
   assert.equal(config.requestIntervalMs, 2000);
   assert.equal(config.keepBrowserAlive, true);
   assert.equal(config.browserFetch, true);
+  assert.equal(config.browserEngine, 'chromium');
   assert.equal(config.attachProfileDir, undefined);
   assert.equal(loadConfig({ UC_ATTACH_PROFILE_DIR: '/selected-profile' }).attachProfileDir, path.resolve('/selected-profile'));
   assert.equal(loadConfig({ UC_KEEP_BROWSER_ALIVE: '0' }).keepBrowserAlive, false);
@@ -39,6 +40,15 @@ test('configuration bounds pacing/timeouts and defaults to visible Chrome', () =
   assert.throws(() => loadConfig({ UC_REQUEST_INTERVAL_MS: '0' }));
   assert.throws(() => loadConfig({ UC_HEADLESS: 'yes' }));
   assert.throws(() => loadConfig({ UC_CHALLENGE_WAIT_MS: '-1' }));
+});
+
+test('Camoufox explicitly uses its own profile and cannot claim to keep a browser alive or attach Chromium', () => {
+  const config = loadConfig({ UC_BROWSER_ENGINE: 'camoufox' });
+  assert.equal(config.keepBrowserAlive, false);
+  assert.equal(config.attachProfileDir, undefined);
+  assert.throws(() => loadConfig({ UC_BROWSER_ENGINE: 'unknown' }));
+  assert.throws(() => loadConfig({ UC_BROWSER_ENGINE: 'camoufox', UC_ATTACH_PROFILE_DIR: '/personal' }));
+  assert.throws(() => loadConfig({ UC_BROWSER_ENGINE: 'camoufox', UC_KEEP_BROWSER_ALIVE: 'true' }));
 });
 
 test('response budget trims content while preserving source URLs and page coverage', () => {

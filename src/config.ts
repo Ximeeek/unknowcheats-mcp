@@ -5,6 +5,9 @@ import { existsSync } from 'node:fs';
 export interface Config {
   dataDir: string;
   chromePath?: string;
+  browserEngine: 'chromium' | 'camoufox';
+  camoufoxRuntimeDir: string;
+  camoufoxExecutable?: string;
   headless: boolean;
   keepBrowserAlive: boolean;
   browserFetch: boolean;
@@ -40,11 +43,19 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const base = process.platform === 'win32'
     ? env.LOCALAPPDATA ?? path.join(homedir(), 'AppData', 'Local')
     : env.XDG_DATA_HOME ?? path.join(homedir(), '.local', 'share');
+  const dataDir = path.resolve(env.UC_DATA_DIR ?? path.join(base, 'unknowcheats-mcp'));
+  const browserEngine = env.UC_BROWSER_ENGINE || 'chromium';
+  if (browserEngine !== 'chromium' && browserEngine !== 'camoufox') throw new Error('UC_BROWSER_ENGINE must be chromium or camoufox');
+  const keepBrowserAlive = boolean(env, 'UC_KEEP_BROWSER_ALIVE', browserEngine === 'chromium');
+  if (browserEngine === 'camoufox' && env.UC_ATTACH_PROFILE_DIR) throw new Error('Camoufox uses its own Firefox profile. Unset UC_ATTACH_PROFILE_DIR.');
+  if (browserEngine === 'camoufox' && keepBrowserAlive) throw new Error('Camoufox retains its profile but closes on MCP disconnect. Set UC_KEEP_BROWSER_ALIVE=false.');
   return {
-    dataDir: path.resolve(env.UC_DATA_DIR ?? path.join(base, 'unknowcheats-mcp')),
+    dataDir, browserEngine,
+    camoufoxRuntimeDir: path.resolve(env.UC_CAMOUFOX_RUNTIME_DIR ?? path.join(dataDir, 'camoufox-runtime')),
+    camoufoxExecutable: env.UC_CAMOUFOX_EXECUTABLE ? path.resolve(env.UC_CAMOUFOX_EXECUTABLE) : undefined,
     chromePath: env.UC_CHROME_PATH || undefined,
     headless: boolean(env, 'UC_HEADLESS', false),
-    keepBrowserAlive: boolean(env, 'UC_KEEP_BROWSER_ALIVE', true),
+    keepBrowserAlive,
     browserFetch: boolean(env, 'UC_BROWSER_FETCH', true),
     attachProfileDir: env.UC_ATTACH_PROFILE_DIR ? path.resolve(env.UC_ATTACH_PROFILE_DIR) : undefined,
     navigationTimeoutMs: integer(env, 'UC_NAVIGATION_TIMEOUT_MS', 30_000, 1000, 120_000),

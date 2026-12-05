@@ -20,6 +20,7 @@ async function connection(label: string, run: (call: (name: string, args?: Recor
 }
 
 try {
+  if (process.env.UC_BROWSER_ENGINE === 'camoufox') throw new Error('Camoufox retains its profile but closes on disconnect. Use test:live:mcp to validate this engine; test:session checks Chromium browser reuse.');
   await connection('first', async call => {
     const session = await call('open_session');
     assert(session.ok, JSON.stringify(session.error));
