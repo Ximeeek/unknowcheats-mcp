@@ -1,0 +1,84 @@
+# Alternative browser trials
+
+These are bounded live observations from **2026-12-05**, not a guarantee of
+Cloudflare admission or a benchmark of browser detection. The probes ran on the
+local Windows desktop with no proxy configured by the probe, no user-agent
+override and no automated verification interaction. No cookies, credentials or
+forum HTML were saved in this repository.
+
+## Patchright
+
+`patchright-core` **1.64.3** was installed separately from the MCP dependencies
+and connected over loopback CDP to the running, visible **Thorium
+138.0.7204.303**. It used the existing profile's browser-owned session rather
+than importing cookies. A new test tab opened:
+
+`https://www.unknowncheats.me/forum/search.php`
+
+After DOM content loaded and a bounded **15-second** wait for normal site
+verification, the document remained **HTTP 403**, titled **Just a moment...**.
+The advanced search form was absent, so the probe did not submit `Rob Run` and
+did not obtain search results. The test tab closed and the CDP client detached;
+the personal browser remained running.
+
+This establishes that substituting this driver did not admit this request in
+that existing session. It does not identify whether browser state, network
+reputation, site policy or another input caused the challenge, or establish how
+Patchright behaves with every browser/profile combination.
+
+## Camoufox
+
+`camoufox` **0.5.9**, its **playwright-core 1.62.1** peer, and browser build
+**158.0.1-beta.41** were installed separately. The visible browser used a fresh
+persistent Firefox test profile, without importing the Thorium account or
+cookies. Parsed records established successful public reads without a manual
+verification interaction:
+
+| Page | HTTP status | Parsed records |
+| --- | --- | --- |
+| Forum index | 200 | 107 boards |
+| `other-fps-games/` | 200 | 35 thread links |
+| `other-fps-games/178856-dead-daylight.html` | 200 | 20 posts |
+| `search.php` | 403 | No advanced search form |
+
+A subsequent check through a real **stdio MCP client** discovered 21 declared
+tools and exercised directory/listing/thread reads and offline search. The bounded thread
+response returned two posts from a page containing 20 and reported complete
+requested-page coverage. Native `Rob Run` search returned `PAGE_UNAVAILABLE`
+with status 403; no native search results were obtained. This generic denial
+does not identify its cause or prove that a signed-in session would be admitted.
+
+The Camoufox and Patchright profiles were different. These observations do not
+isolate one causal difference between the drivers or compare their general
+success rates.
+
+## Integration constraints
+
+Patchright supports Chromium; its API similarity does not promise admission to
+a specific site. Its upstream documentation also describes behavioral
+differences and incomplete Playwright test compatibility.
+
+Camoufox uses Firefox and cannot reuse a Thorium user-data directory as its
+Firefox profile. The published Node package **camoufox 0.5.9** declares a
+`playwright-core <1.63` peer dependency; this MCP currently resolves
+**playwright-core 1.65.2**. Testing it requires an isolated dependency tree and a
+separate browser profile. The MCP's current Chromium CDP attachment and download
+paths require an adapter rather than only changing an import. The optional
+adapter now uses a dedicated persistent Firefox context, closes it on MCP
+disconnect, and exposes its download limitation explicitly. It requires a
+preinstalled executable so browser download progress stays outside MCP stdio.
+
+Claims that headless mode always triggers verification, or that a particular
+driver is universally undetectable, cannot be established from these probes.
+Persistent profiles preserve session state; they do not control a site's
+decision to present another check.
+
+## Upstream references
+
+- [Patchright driver documentation](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright)
+- [Patchright Node package](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-nodejs)
+- [Camoufox browser](https://github.com/daijro/camoufox)
+- [Camoufox TypeScript launcher documentation](https://github.com/CamouBrowser/camoucore/blob/main/typescript/camoufox/docs/README.md)
+
+Upstream descriptions are the projects' claims. The live results above are the
+observations made by this project on the stated date.

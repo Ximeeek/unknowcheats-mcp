@@ -2,13 +2,13 @@
 
 An original Model Context Protocol server for **[UnknownCheats](https://www.unknowncheats.me/forum/)**. The repository name intentionally follows `unknowcheats-mcp`.
 
-It reads the forum through an **ordinary installed Chromium browser**. By default it manages Chrome with a dedicated persistent profile; you can explicitly attach an already running Chrome/Thorium profile instead. The browser stays open across MCP disconnections by default, preserving session cookies and the current page. The browser handles the site's normal connection and verification. When Cloudflare asks for a person, the server leaves the window open and returns `CHALLENGE_REQUIRED`; complete the check there and retry. Sign in in that same window when member-only search or downloads need an account.
+It reads the forum through a **persistent browser session**. By default it manages installed Chrome with a dedicated profile; you can explicitly attach an already running Chrome/Thorium profile instead. An optional **Camoufox** engine uses a separate Firefox profile and an isolated runtime. Managed Chromium stays open across MCP disconnections by default; Camoufox closes its window while retaining its persistent profile. When the site requires verification or sign-in, the tools report that state. Sign in in the selected browser when member-only functions need an account.
 
-There are no CAPTCHA solvers, stealth patches, clearance-token services, rotating proxies, imported personal-browser cookies, or challenge bypasses. No software can guarantee that Cloudflare will admit every session. A successful MCP handshake alone does not establish forum access.
+There are no CAPTCHA solvers, automatic verification clicks, clearance-token services, rotating proxies, or imported personal-browser cookies. Camoufox uses its upstream browser identity behavior when explicitly selected. No software can guarantee that Cloudflare will admit every session. A successful MCP handshake alone does not establish forum access.
 
 ## Install
 
-Requires **Node.js 22+**, Git, and Google Chrome or Thorium. No browser download or Bun runtime is required.
+The default Chromium engine requires **Node.js 22+**, Git, and Google Chrome or Thorium. It does not download a browser or require Bun. The optional Camoufox runtime requires Node.js **22.15+** and a separate browser download.
 
 ```sh
 git clone https://github.com/Ximeeek/unknowcheats-mcp.git
@@ -70,7 +70,7 @@ node dist/cli.js auth https://www.unknowncheats.me/forum/other-fps-games/
 
 The `auth` command owns the profile until you press Ctrl+C. With the default keep-open setting, Ctrl+C releases ownership while **Chrome remains running**, so the MCP can reuse its session cookies and current page. Stop `auth` before starting the MCP server with the same profile. Closing Chrome yourself also ends the command. Persistent profile data remains on this computer.
 
-### Reuse a signed-in session
+### Reuse a signed-in Chromium session
 
 Sign in directly in this dedicated Chrome window. Select the site's **Remember Me** option if you want its ordinary persistent login. Keep using the same `UC_DATA_DIR`. The MCP does not import or extract cookies from a personal browser. With `UC_KEEP_BROWSER_ALIVE=true`, disconnecting/reconnecting MCP preserves Chrome itself, including cookies that exist only for the lifetime of the browser session.
 
@@ -111,6 +111,51 @@ UC_BROWSER_FETCH = "true"
 Attachment reads the selected root's `DevToolsActivePort` and connects only to loopback. It reuses a forum tab or opens a new one, leaving unrelated tabs alone. It never launches or closes the selected browser, even with `close_session` or `UC_KEEP_BROWSER_ALIVE=false`. A missing/unreachable endpoint returns `BROWSER_NOT_ATTACHABLE`. Some Chromium builds restrict debugging in their default profile; this mode does not copy the profile or disable that restriction.
 
 The debugging arguments must be present whenever you start this browser for MCP use; they do not permanently change your usual shortcut. The loopback endpoint remains available until the browser closes. Keep one MCP owner per selected profile. `session_status.browserOwnership` reports `attached` or `managed`, and `reusedBrowser` confirms that no new browser process was needed. `doctor` and `diagnose` also report the selected attachment directory. Reusing the profile reduces lost-session checks but does not guarantee that individual search submissions or pages will avoid verification.
+
+### Optional Camoufox engine
+
+Camoufox public reads were validated without a manual verification interaction:
+**107 boards, 35 thread links and 20 posts**, followed by a real stdio MCP check.
+Native search still returned **403**, so this is not a claim of successful
+`Rob Run` search or member-only access. See [browser trials](docs/browser-driver-trials.md).
+
+The runtime is separate because `camoufox 0.5.9` requires an older Playwright
+peer than this server. On Windows, install the tested versions outside the repo:
+
+```powershell
+$ucRuntime = Join-Path $env:LOCALAPPDATA 'unknowcheats-mcp\camoufox-runtime'
+npm install --prefix $ucRuntime --save-exact camoufox@0.5.9 playwright-core@1.62.1
+node "$ucRuntime/node_modules/camoufox/dist/__main__.js" fetch
+```
+
+This downloads a separate browser; the tested Windows build was
+`158.0.1-beta.41` and its compressed download was about **1.32 GB**. Fetch it
+before starting MCP. Set the executable to `camoufox.exe` in the installation
+directory printed by the fetch command (or the corresponding binary on your OS):
+
+```toml
+UC_BROWSER_ENGINE = "camoufox"
+UC_CAMOUFOX_RUNTIME_DIR = "C:/Users/YOUR_USER/AppData/Local/unknowcheats-mcp/camoufox-runtime"
+UC_CAMOUFOX_EXECUTABLE = "C:/PATH/PRINTED/BY/FETCH/camoufox.exe"
+UC_KEEP_BROWSER_ALIVE = "false"
+UC_HEADLESS = "false"
+```
+
+Unset `UC_ATTACH_PROFILE_DIR` for this engine. It cannot open a Thorium profile;
+its own `camoufox-profile` lives under `UC_DATA_DIR`. The executable must already
+exist, so a first-run browser download cannot corrupt MCP stdout with progress
+output. The runtime and executable are reported by `doctor`/`diagnose`.
+
+Camoufox's window closes on MCP disconnect, including `auth` exit. Persistent
+profile data remains; browser-session cookies can expire. Upstream identity
+generation and site admission can change across launches. `UC_KEEP_BROWSER_ALIVE=true`
+is rejected for this engine rather than pretending that its process survives.
+The current managed download path requires Chromium; Camoufox supports passive
+attachment metadata and forum reads. `diagnose.downloadsSupported` exposes this
+limit, and explicit downloads return `DOWNLOAD_BACKEND_UNAVAILABLE`.
+
+Use `npm run test:live:mcp` for this engine. `test:session` specifically checks
+Chromium's ability to keep the same browser running across MCP processes.
 
 ## Agent tools
 
@@ -162,9 +207,12 @@ Downloads are disabled by default. To enable explicit calls, set `UC_ENABLE_DOWN
 | --- | --- | --- |
 | `UC_DATA_DIR` | OS user app-data directory + `unknowcheats-mcp` | Dedicated profile, local index and managed downloads |
 | `UC_CHROME_PATH` | Standard Chrome locations | Override Chrome executable |
+| `UC_BROWSER_ENGINE` | `chromium` | `chromium` or explicitly installed `camoufox` |
+| `UC_CAMOUFOX_RUNTIME_DIR` | `UC_DATA_DIR/camoufox-runtime` | Separate Camoufox Node runtime with its own Playwright peer |
+| `UC_CAMOUFOX_EXECUTABLE` | unset | Preinstalled Camoufox binary; required for that engine |
 | `UC_ATTACH_PROFILE_DIR` | unset | Explicitly attach a running Chrome/Thorium user-data root with local debugging enabled; never start or close that browser |
 | `UC_HEADLESS` | `false` | Visible Chrome supports manual verification; headless is optional and may be refused |
-| `UC_KEEP_BROWSER_ALIVE` | `true` | Leave Chrome running between MCP connections to retain session cookies/current page |
+| `UC_KEEP_BROWSER_ALIVE` | `true` for Chromium; `false` for Camoufox | Keep managed Chromium open between connections; Camoufox closes and retains its profile |
 | `UC_BROWSER_FETCH` | `true` | Try revalidated same-origin HTML reads inside the existing browser session before navigation |
 | `UC_CHALLENGE_WAIT_MS` | `15000` | Wait for normal verification before returning an actionable error |
 | `UC_NAVIGATION_TIMEOUT_MS` | `30000` | Per-navigation timeout |
@@ -189,6 +237,8 @@ The index uses bounded atomic JSON snapshots, up to 5,000 documents, Unicode nor
 | `SESSION_BUSY` | Stop the other owner or use a distinct `UC_DATA_DIR` |
 | `BROWSER_START_FAILED` | Check Chrome path, profile ownership and the local executable |
 | `BROWSER_NOT_ATTACHABLE` | Start the explicitly selected Chrome/Thorium with its loopback debugging arguments, or unset `UC_ATTACH_PROFILE_DIR` to use a dedicated profile |
+| `BROWSER_RUNTIME_MISSING` / `BROWSER_EXECUTABLE_MISSING` | Install the optional runtime and fetch its browser outside MCP; check the configured paths |
+| `DOWNLOAD_BACKEND_UNAVAILABLE` | Use Chromium for the managed attachment download tool |
 | `SEARCH_FAILED` | Check the connected browser; a form returned without results is reported as a failure, not an empty search |
 | `NAVIGATION_IN_PROGRESS` | Allow the ongoing browser redirect/verification to finish |
 | `RATE_LIMITED` | Honor `retryAfterSeconds`; no repeated automatic retries |

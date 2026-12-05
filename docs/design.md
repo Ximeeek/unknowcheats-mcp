@@ -29,6 +29,19 @@ Posting, private messages and account changes do not help the research path enou
 
 Setting `UC_ATTACH_PROFILE_DIR` explicitly opts into a running personal Chrome/Thorium profile. Attachment reads that root's `DevToolsActivePort`, connects only over loopback, and uses a forum tab or opens a new one without repurposing unrelated tabs. It never launches, stops, copies or rewrites the selected profile. A missing endpoint returns `BROWSER_NOT_ATTACHABLE`; both `close_session` and disconnect only detach, regardless of the keep-open setting. The data-directory lock excludes simultaneous owners using the same MCP data directory; use one server per attached profile. No cookie database extraction or replay occurs.
 
+`UC_BROWSER_ENGINE=camoufox` explicitly selects the optional Firefox backend.
+`camoufox.ts` resolves it from a separate runtime directory so its older
+Playwright peer does not replace the Chromium driver's dependency. It requires
+an already installed executable, starts a dedicated persistent Firefox context,
+and uses the same serialized browser reads, URL validation, parsers and MCP
+contracts. Firefox navigation waits for `load` so a transient empty document is
+not parsed as a completed forum page. The context closes on disconnect and its
+profile remains; keep-open and Chromium attachment options are rejected for
+this engine. Managed downloads report an explicit unsupported-backend error.
+Startup failures close an already-created context and release its owner lock.
+The [browser trials](browser-driver-trials.md) distinguish successful public
+reads from the still-denied native search.
+
 Cloudflare interstitials are identified from document structure, not arbitrary words inside a post. The session waits a bounded time for the site/person, then returns an actionable state while keeping Chrome open. The next read can consume the manually verified page. Main-frame statuses are tracked through redirects and DOM reads tolerate transient navigation. Public tool URLs use a read endpoint/action allowlist, and the final document is validated again. Chrome traffic is not intercepted or rewritten, so its ordinary network stack and cache remain active.
 
 Search fills the actual advanced form and clicks its search button, keeping fields scoped to that form rather than unrelated navbar searches or preference controls. Its anti-CSRF token remains in the browser and is never serialized into a tool result. Pending searches can consume verified results without another POST. If verification instead returns the empty advanced form, the next call submits the original query once; a form that still returns without results is a search failure. Unknown result markup is reported explicitly, not treated as an empty successful search. Browsing and search retain partial-page errors rather than presenting incomplete results as a complete crawl. Session limits stop repeated failed requests; no challenge-solving or identity-rotation fallback exists.
