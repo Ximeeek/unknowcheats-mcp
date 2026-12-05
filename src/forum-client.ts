@@ -1,0 +1,225 @@
+import { load } from 'cheerio';
+import type { BrowserSession, PageSnapshot } from './browser.js';
+import { ForumError, errorResult } from './errors.js';
+import { parseForumIndex, parseSubforum, parseThread, parseSearch, parseUser, parseDownload, type ForumPost } from './forum-parser.js';
+import { LocalSearchIndex, type IndexDocument } from './search-index.js';
+import { FORUM_HOME, forumUrl, pageUrl, publicUrl, subforumUrl } from './urls.js';
+
+type Reader = Pick<BrowserSession, 'read' | 'search'>;
+export interface ThreadOptions {
+  url: string;
+  page?: number;
+  recentPages?: number;
+  includeFirst?: boolean;
+  fresh?: boolean;
+  maxPosts?: number;
+  maxContentChars?: number;
+  includeCode?: boolean;
+}
+
+function source(snapshot: PageSnapshot) {
+  return { url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache, httpStatus: snapshot.status, trust: 'untrusted_forum_content' };
+}
+
+function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean) {
+  return {
+    ...post,
+    text: post.text.slice(0, maxChars),
+    textTruncated: post.text.length > maxChars,
+    codeBlocks: includeCode ? post.codeBlocks.slice(0, 12).map(block => ({ ...block, code: block.code.slice(0, maxChars), truncated: block.code.length > maxChars })) : [],
+    quotes: post.quotes.slice(0, 6).map(quote => quote.slice(0, Math.min(2000, maxChars))),
+    links: post.links.slice(0, 30).map(link => ({ ...link, url: publicUrl(link.url) })),
+  };
+}
+
+/** Agent-oriented orchestration; live source, coverage and cache age stay explicit. */
+export class ForumClient {
+  constructor(readonly browser: Reader, readonly index: LocalSearchIndex) {}
+
+  async listSubforums(options: { query?: string; limit?: number; fresh?: boolean } = {}) {
+    const snapshot = await this.browser.read(FORUM_HOME, options.fresh);
+    const parsed = parseForumIndex(snapshot.html, snapshot.url);
+    if (!parsed.forums.length) throw new ForumError('PARSE_ERROR', 'The forum directory loaded but no subforums could be parsed.', { url: snapshot.url, title: snapshot.title });
+    const terms = (options.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = parsed.forums.filter(forum => terms.every(term => `${forum.title} ${forum.description ?? ''} ${forum.url}`.toLowerCase().includes(term)));
+    return { ...source(snapshot), title: parsed.title, totalMatches: matches.length, forums: matches.slice(0, options.limit ?? 100), truncated: matches.length > (options.limit ?? 100) };
+  }
+
+  async browseSubforum(options: { subforum: string; page?: number; maxPages?: number; query?: string; limit?: number; fresh?: boolean }) {
+    const firstUrl = pageUrl(subforumUrl(options.subforum), options.page ?? 1);
+    let next: string | undefined = firstUrl;
+    const pages: { page: number; url: string; fetchedAt: string; fromCache: boolean }[] = [];
+    const threads: ReturnType<typeof parseSubforum>['threads'] = [];
+    const errors: { url: string; error: ReturnType<typeof errorResult> }[] = [];
+    let pagination;
+    let title = '';
+    const seenPages = new Set<string>();
+    const seenThreads = new Set<string>();
+    for (let count = 0; next && count < (options.maxPages ?? 1); count++) {
+      if (seenPages.has(next)) break;
+      seenPages.add(next);
+      try {
+        const snapshot = await this.browser.read(next, options.fresh);
+        const parsed = parseSubforum(snapshot.html, snapshot.url);
+        title ||= parsed.title;
+        pagination = parsed.pagination;
+        pages.push({ page: parsed.pagination.current, url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache });
+        for (const thread of parsed.threads) {
+          if (!seenThreads.has(String(thread.id ?? thread.url))) { threads.push(thread); seenThreads.add(String(thread.id ?? thread.url)); }
+        }
+        next = parsed.pagination.next ? forumUrl(parsed.pagination.next) : undefined;
+      } catch (error) {
+        errors.push({ url: next ?? firstUrl, error: errorResult(error) });
+        break;
+      }
+    }
+    if (!pages.length && errors[0]) throw new ForumError(errors[0].error.code, errors[0].error.message, { url: firstUrl });
+    const terms = (options.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const filtered = threads.filter(thread => terms.every(term => thread.title.toLowerCase().includes(term)));
+    return {
+      title, url: firstUrl, method: 'subforum_scan', trust: 'untrusted_forum_content',
+      threads: filtered.slice(0, options.limit ?? 50), matchesOnScannedPages: filtered.length,
+      coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length },
+      pagination,
+      warning: options.query ? 'This filters thread titles only on the listed scanned pages. It is not a complete forum search.' : undefined,
+    };
+  }
+
+  async searchForum(options: { query: string; titleOnly?: boolean; author?: string; sortBy?: string; maxPages?: number; limit?: number; subforum?: string }) {
+    if (options.subforum) {
+      return this.browseSubforum({ subforum: options.subforum, query: options.query, maxPages: options.maxPages ?? 2, limit: options.limit, fresh: true });
+    }
+    const first = await this.browser.search(options.query, options);
+    const parsed = parseSearch(first.html, first.url);
+    const pages = [{ page: parsed.pagination.current, ...source(first) }];
+    const results = [...parsed.results];
+    const errors: unknown[] = [...parsed.errors];
+    let next = parsed.pagination.next;
+    const seen = new Set([first.url]);
+    for (let count = 1; next && count < (options.maxPages ?? 1); count++) {
+      if (seen.has(next)) break;
+      seen.add(next);
+      try {
+        const snapshot = await this.browser.read(next, true);
+        const page = parseSearch(snapshot.html, snapshot.url);
+        pages.push({ page: page.pagination.current, ...source(snapshot) });
+        results.push(...page.results);
+        errors.push(...page.errors);
+        next = page.pagination.next;
+      } catch (error) { errors.push(errorResult(error)); break; }
+    }
+    const unique = [...new Map(results.map(result => [result.url, result])).values()];
+    return { query: options.query, method: 'forum_search_form', trust: 'untrusted_forum_content', results: unique.slice(0, options.limit ?? 50), matchesOnFetchedPages: unique.length, coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length }, warning: 'The forum determines search matching. Read the source threads before treating hits as evidence.' };
+  }
+
+  async readThread(options: ThreadOptions) {
+    const url = forumUrl(options.url);
+    const fresh = options.fresh ?? true;
+    const first = await this.browser.read(url, fresh);
+    const initial = parseThread(first.html, first.url);
+    if (!initial.posts.length) throw new ForumError('PARSE_ERROR', 'The page loaded but no forum posts could be parsed.', { url: first.url, title: first.title });
+    const total = initial.pagination.total;
+    const recentCount = options.page === undefined ? options.recentPages ?? 3 : 0;
+    const recentWanted = Array.from({ length: Math.min(total, recentCount) }, (_, i) => total - Math.min(total, recentCount) + i + 1);
+    const requestedPages = [...new Set(options.page !== undefined ? [options.page] : [
+      ...((options.includeFirst ?? true) ? [1] : []), ...recentWanted,
+      ...(recentWanted.length === 0 && !(options.includeFirst ?? true) ? [initial.pagination.current] : []),
+    ])].sort((a, b) => a - b);
+    if (requestedPages.some(page => page > total)) throw new ForumError('PAGE_OUT_OF_RANGE', `This thread currently has ${total} pages.`);
+    const parsedPages = new Map<number, { snapshot: PageSnapshot; parsed: ReturnType<typeof parseThread> }>();
+    parsedPages.set(initial.pagination.current, { snapshot: first, parsed: initial });
+    const errors: { page: number; error: ReturnType<typeof errorResult> }[] = [];
+    for (const page of requestedPages) {
+      if (parsedPages.has(page)) continue;
+      try {
+        const snapshot = await this.browser.read(pageUrl(first.url, page), fresh);
+        const parsed = parseThread(snapshot.html, snapshot.url);
+        if (!parsed.posts.length || parsed.pagination.current !== page) throw new ForumError('PAGE_MISMATCH', 'The requested page did not return the expected forum posts.', { requested: page, returned: parsed.pagination.current, url: snapshot.url });
+        parsedPages.set(page, { snapshot, parsed });
+      } catch (error) {
+        errors.push({ page, error: errorResult(error) });
+        if (error instanceof ForumError && ['CHALLENGE_REQUIRED', 'RATE_LIMITED', 'LOGIN_REQUIRED'].includes(error.code)) break;
+      }
+    }
+    const pageOrder = options.page !== undefined ? requestedPages : [...recentWanted].reverse().concat(requestedPages.filter(page => !recentWanted.includes(page)));
+    const allPosts = [...new Map(pageOrder.flatMap(page => (parsedPages.get(page)?.parsed.posts ?? []).map(post => ({ ...post, page }))).map(post => [post.id ?? post.url, post])).values()];
+    const maxPosts = options.maxPosts ?? 60;
+    const budget = options.maxContentChars ?? 5000;
+    const posts = allPosts.slice(0, maxPosts).map(post => ({ ...truncatePost(post, budget, options.includeCode ?? true), page: post.page }));
+    const pagesFetched = [...parsedPages.entries()].sort(([a], [b]) => a - b).map(([page, data]) => ({ page, ...source(data.snapshot), postsOnPage: data.parsed.posts.length }));
+    const coverage = {
+      totalPages: total, requestedPages, pagesFetched, errors,
+      recentPagesComplete: recentWanted.length > 0 ? recentWanted.every(page => parsedPages.has(page)) : null,
+      requestedPagesComplete: requestedPages.every(page => parsedPages.has(page)),
+      postsAvailableOnRequestedPages: allPosts.length, postsReturned: posts.length,
+      postsReturnedByPage: Object.fromEntries(requestedPages.map(page => [page, posts.filter(post => post.page === page).length])),
+      outputTruncated: allPosts.length > maxPosts || posts.some(post => post.textTruncated || post.codeBlocks.some(block => block.truncated)),
+    };
+    let indexWarning: string | undefined;
+    try {
+      const docs: IndexDocument[] = [];
+      for (const { snapshot, parsed } of parsedPages.values()) for (const post of parsed.posts) docs.push({
+        id: `post:${post.id ?? post.url}`, kind: 'post', url: post.url, title: parsed.title,
+        text: post.text.slice(0, 20_000), author: post.author,
+        threadId: initial.id ? String(initial.id) : first.url,
+        subforum: new URL(first.url).pathname.split('/')[2], publishedAt: post.createdAt, fetchedAt: snapshot.fetchedAt,
+      });
+      await this.index.upsert(docs);
+    } catch (error) { indexWarning = `Live pages were read, but local indexing failed: ${errorResult(error).message}`; }
+    return { id: initial.id, title: initial.title, url: first.url, trust: 'untrusted_forum_content', postOrder: 'latest_pages_first', posts, coverage, indexWarning, freshnessNote: 'Forum posts are community reports. Reading the newest pages does not verify claims against a game build.' };
+  }
+
+  async readPost(urlOrId: string) {
+    const input = /^\d+$/.test(urlOrId) ? `${FORUM_HOME}showpost.php?p=${urlOrId}` : forumUrl(urlOrId);
+    const snapshot = await this.browser.read(input, true);
+    const parsed = parseThread(snapshot.html, snapshot.url);
+    const postId = /^\d+$/.test(urlOrId) ? Number(urlOrId) : Number(new URL(urlOrId).searchParams.get('p') ?? new URL(urlOrId).hash.match(/post(\d+)/)?.[1]);
+    const posts = postId ? parsed.posts.filter(post => post.id === postId) : parsed.posts;
+    if (!posts.length) throw new ForumError('POST_NOT_FOUND', 'No matching post was returned by this page.');
+    return { ...source(snapshot), title: parsed.title, posts: posts.slice(0, 3).map(post => truncatePost(post, 10_000, true)) };
+  }
+
+  async extractCode(options: ThreadOptions & { maxBlocks?: number }) {
+    const thread = await this.readThread({ ...options, includeCode: true });
+    const blocks = thread.posts.flatMap(post => post.codeBlocks.map(block => ({ ...block, postId: post.id, author: post.author, sourceUrl: post.url, dateLabel: post.dateLabel, createdAt: post.createdAt })));
+    return { title: thread.title, url: thread.url, trust: 'untrusted_forum_content', blocks: blocks.slice(0, options.maxBlocks ?? 30), blocksAvailable: blocks.length, truncated: blocks.length > (options.maxBlocks ?? 30), coverage: thread.coverage };
+  }
+
+  async userProfile(input: string) {
+    const url = /^\d+$/.test(input) ? `${FORUM_HOME}members/${input}.html` : forumUrl(input);
+    const snapshot = await this.browser.read(url);
+    return { ...source(snapshot), ...parseUser(snapshot.html, snapshot.url), warning: 'Reputation is a community signal; it does not establish that a claim or file is correct.' };
+  }
+
+  async attachmentInfo(input: string) {
+    const snapshot = await this.browser.read(forumUrl(input));
+    const parsed = parseDownload(snapshot.html, snapshot.url);
+    return { ...source(snapshot), ...parsed, description: parsed.description.slice(0, 10_000), downloaded: false };
+  }
+
+  async indexSubforum(options: { subforum: string; maxPages?: number; maxThreads?: number }) {
+    const listing = await this.browseSubforum({ ...options, limit: options.maxThreads ?? 5, fresh: true });
+    const indexed: { url: string; pages: number[]; posts: number }[] = [];
+    const errors: unknown[] = [];
+    for (const thread of listing.threads.slice(0, options.maxThreads ?? 5)) {
+      try {
+        const result = await this.readThread({ url: thread.url, recentPages: 1, maxPosts: 10, includeCode: false });
+        indexed.push({ url: thread.url, pages: result.coverage.pagesFetched.map(page => page.page), posts: result.coverage.pagesFetched.reduce((sum, page) => sum + page.postsOnPage, 0) });
+        if (result.indexWarning) errors.push({ url: thread.url, warning: result.indexWarning });
+      } catch (error) { errors.push({ url: thread.url, error: errorResult(error) }); break; }
+    }
+    return { method: 'bounded_subforum_sample', indexed, errors, listingCoverage: listing.coverage, index: await this.index.stats(), warning: 'Only the displayed sample was indexed; this is not a full forum mirror.' };
+  }
+
+  async pageDiagnostics(input: string) {
+    const snapshot = await this.browser.read(forumUrl(input), true);
+    const $ = load(snapshot.html);
+    return { ...source(snapshot), title: snapshot.title, htmlCharacters: snapshot.html.length, selectors: {
+      forumCells: $('td[id^="f"]').length,
+      threadTitles: $('td[id^="td_threadtitle_"], a[id^="thread_title_"]').length,
+      postBodies: $('[id^="post_message_"]').length,
+      paginationLinks: $('.pagenav a, .pagination a').length,
+      searchForm: $('input[name="query"]').length > 0,
+    }, warning: 'Raw HTML, form tokens and cookies are intentionally excluded.' };
+  }
+}

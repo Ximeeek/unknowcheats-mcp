@@ -4,14 +4,23 @@
   "description": "Browser-session MCP server for reading and researching UnknownCheats without challenge bypasses.",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=22" },
-  "bin": { "unknowcheats-mcp": "dist/cli.js" },
-  "files": ["dist", "README.md", "LICENSE"],
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "unknowcheats-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test tests/*.test.ts",
     "test:live": "tsx scripts/live-smoke.ts",
+    "test:live:mcp": "npm run build && tsx scripts/live-mcp.ts",
     "start": "node dist/cli.js serve",
     "prepare": "npm run build"
   },
@@ -19,14 +28,19 @@
     "@modelcontextprotocol/sdk": "^1.26.0",
     "cheerio": "^1.2.0",
     "playwright-core": "^1.58.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3"
   },
-  "repository": { "type": "git", "url": "git+https://github.com/Ximeeek/unknowcheats-mcp.git" },
-  "bugs": { "url": "https://github.com/Ximeeek/unknowcheats-mcp/issues" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ximeeek/unknowcheats-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Ximeeek/unknowcheats-mcp/issues"
+  },
   "homepage": "https://github.com/Ximeeek/unknowcheats-mcp#readme"
 }
