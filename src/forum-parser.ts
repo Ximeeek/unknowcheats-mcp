@@ -40,7 +40,7 @@ function absolute(href: string | undefined, base: string): string | undefined {
   if (!href) return undefined;
   try {
     const result = new URL(href, base);
-    if (result.username || result.password) return undefined;
+    if (result.username || result.password || result.href.length > 2048) return undefined;
     for (const key of [...result.searchParams.keys()]) if (/token|password|cookie|session|securitytoken|^s$|^sid$/i.test(key)) result.searchParams.delete(key);
     return ['http:', 'https:'].includes(result.protocol) ? result.href : undefined;
   } catch { return undefined; }

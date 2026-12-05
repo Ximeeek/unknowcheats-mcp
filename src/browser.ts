@@ -118,14 +118,8 @@ export class BrowserSession {
         ?? this.context.pages().find(page => page.url() === 'about:blank')
         ?? await this.context.newPage();
       this.page.setDefaultTimeout(this.config.navigationTimeoutMs);
-      await this.page.route('**/*', route => {
-        const request = route.request();
-        if (request.isNavigationRequest() && request.frame() === this.page?.mainFrame()) {
-          const target = new URL(request.url());
-          if (target.protocol !== 'https:' || !['unknowncheats.me', 'www.unknowncheats.me'].includes(target.hostname) || target.port) return route.abort('blockedbyclient');
-        }
-        return route.continue();
-      });
+      // Leave Chrome's network stack/cache untouched. Validate tool URLs before
+      // navigation and the resulting document afterwards; do not intercept traffic.
       this.page.on('response', response => {
         if (response.request().isNavigationRequest() && response.frame() === this.page?.mainFrame()) this.lastStatus = response.status();
       });

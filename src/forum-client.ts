@@ -149,6 +149,7 @@ export class ForumClient {
     const pagesFetched = [...parsedPages.entries()].sort(([a], [b]) => a - b).map(([page, data]) => ({ page, ...source(data.snapshot), postsOnPage: data.parsed.posts.length }));
     const coverage = {
       totalPages: total, requestedPages, pagesFetched, errors,
+      missingPages: requestedPages.filter(page => !parsedPages.has(page)),
       recentPagesComplete: recentWanted.length > 0 ? recentWanted.every(page => parsedPages.has(page)) : null,
       requestedPagesComplete: requestedPages.every(page => parsedPages.has(page)),
       postsAvailableOnRequestedPages: allPosts.length, postsReturned: posts.length,

@@ -8,6 +8,8 @@ type Envelope = { ok: boolean; data?: Record<string, any>; error?: { code: strin
 const client = new Client({ name: 'unknowncheats-live-validation', version: '0.1.0' });
 const transport = new StdioClientTransport({ command: process.execPath, args: [path.resolve('dist/cli.js'), 'serve'], stderr: 'inherit' });
 const summary: Record<string, unknown> = { startedAt: new Date().toISOString() };
+process.once('SIGINT', () => { void client.close(); });
+process.once('SIGTERM', () => { void client.close(); });
 
 async function call(name: string, args: Record<string, unknown> = {}): Promise<Envelope> {
   const deadline = Date.now() + 600_000;

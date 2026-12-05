@@ -67,6 +67,7 @@ test('partial current-page read never reports recent coverage complete after a c
     assert.equal(result.coverage.recentPagesComplete, false);
     assert.equal(result.coverage.requestedPagesComplete, false);
     assert.equal(result.coverage.errors[0]?.error.code, 'CHALLENGE_REQUIRED');
+    assert.deepEqual(result.coverage.missingPages, [5, 6]);
     assert.deepEqual(result.coverage.pagesFetched.map(page => page.page), [1, 4]);
   } finally { await rm(h.directory, { recursive: true, force: true }); }
 });

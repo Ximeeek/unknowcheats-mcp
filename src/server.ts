@@ -3,7 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { BrowserSession } from './browser.js';
 import { findChrome, type Config } from './config.js';
-import { errorResult } from './errors.js';
+import { errorResult, ForumError } from './errors.js';
 import { ForumClient } from './forum-client.js';
 import { LocalSearchIndex } from './search-index.js';
 
@@ -48,7 +48,9 @@ async function result(task: () => Promise<unknown>) {
   try {
     const bounded = boundOutput(await task());
     const payload = { ok: true, data: bounded.data, ...(bounded.contentTruncated ? { responseContentTruncated: true, guidance: 'Reduce maxPosts/maxContentChars or request a specific page for full content.' } : {}) };
-    return { content: [{ type: 'text' as const, text: JSON.stringify(payload) }], structuredContent: payload };
+    const text = JSON.stringify(payload);
+    if (text.length > 200_000) throw new ForumError('OUTPUT_TOO_LARGE', 'This response exceeds the total size limit. Request fewer posts, threads or results. Source metadata was not silently discarded.');
+    return { content: [{ type: 'text' as const, text }], structuredContent: payload };
   } catch (error) {
     const payload = { ok: false, error: errorResult(error) };
     return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify(payload) }], structuredContent: payload };
