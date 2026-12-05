@@ -4,6 +4,7 @@ import { ForumError, errorResult } from './errors.js';
 import { parseForumIndex, parseSubforum, parseThread, parseSearch, parseUser, parseDownload, type ForumPost } from './forum-parser.js';
 import { LocalSearchIndex, type IndexDocument } from './search-index.js';
 import { FORUM_HOME, forumUrl, pageUrl, publicUrl, subforumUrl } from './urls.js';
+import { catalogUrl, parseForumCatalog } from './forum-catalog.js';
 
 type Reader = Pick<BrowserSession, 'read' | 'search'>;
 export interface ThreadOptions {
@@ -21,6 +22,17 @@ function source(snapshot: PageSnapshot) {
   return { url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache, transport: snapshot.transport, httpStatus: snapshot.status, trust: 'untrusted_forum_content' };
 }
 
+function savedSearchUrl(input: string, expectedId?: string): string {
+  const url = new URL(forumUrl(input));
+  const allowed = new Set(['searchid', 'page', 'pp', 'perpage', 'sort', 'sortby', 'sortorder', 'order']);
+  const id = url.searchParams.get('searchid') ?? '';
+  if (url.pathname !== '/forum/search.php' || !/^[1-9]\d*$/.test(id) || url.searchParams.getAll('searchid').length !== 1
+    || expectedId && id !== expectedId || [...url.searchParams.keys()].some(key => !allowed.has(key))) {
+    throw new ForumError('INVALID_URL', 'Use a search.php?searchid=... result or nextUrl returned by search_forum. No new search is submitted.');
+  }
+  return url.href;
+}
+
 function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean) {
   return {
     ...post,
@@ -35,6 +47,26 @@ function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean) {
 /** Agent-oriented orchestration; live source, coverage and cache age stay explicit. */
 export class ForumClient {
   constructor(readonly browser: Reader, readonly index: LocalSearchIndex) {}
+
+  async forumCatalog(options: { root?: string; query?: string; kind?: 'all' | 'category' | 'forum'; offset?: number; limit?: number; fresh?: boolean } = {}) {
+    const snapshot = await this.browser.read(catalogUrl(options.root), options.fresh);
+    const parsed = parseForumCatalog(snapshot.html, snapshot.url);
+    if (!parsed.nodes.length && catalogUrl(options.root) === FORUM_HOME) throw new ForumError('PARSE_ERROR', 'No categories or boards could be parsed from the forum directory.', { url: snapshot.url });
+    const terms = (options.query ?? '').normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
+    const matches = parsed.nodes.filter(node => (!options.kind || options.kind === 'all' || node.kind === options.kind)
+      && terms.every(term => `${node.title} ${node.description ?? ''} ${node.url ?? ''}`.normalize('NFKC').toLowerCase().includes(term)));
+    const offset = options.offset ?? 0;
+    const limit = options.limit ?? 500;
+    const nodes = matches.slice(offset, offset + limit);
+    const nextOffset = offset + nodes.length < matches.length ? offset + nodes.length : undefined;
+    return { ...source(snapshot), title: parsed.title, root: catalogUrl(options.root), breadcrumbs: parsed.breadcrumbs,
+      totalVisible: parsed.nodes.length, categories: parsed.nodes.filter(node => node.kind === 'category').length,
+      forums: parsed.nodes.filter(node => node.kind === 'forum').length, totalMatches: matches.length,
+      nodes, offset, ...(nextOffset !== undefined ? { nextOffset } : {}), truncated: offset > 0 || nextOffset !== undefined,
+      coverage: { scope: 'visible_page_directory', sourcePages: [source(snapshot)], recursivelyExpanded: false, includesInlineSubforums: true, completeForPage: offset === 0 && nextOffset === undefined && matches.length === parsed.nodes.length },
+      warning: 'These are categories and boards visible on the requested page, never threads. Listed/private/unread state does not prove access or recent activity. Open a board root to discover deeper children; hidden boards are not inferred.',
+    };
+  }
 
   async listSubforums(options: { query?: string; limit?: number; fresh?: boolean } = {}) {
     const snapshot = await this.browser.read(FORUM_HOME, options.fresh);
@@ -53,6 +85,8 @@ export class ForumClient {
     const errors: { url: string; error: ReturnType<typeof errorResult> }[] = [];
     let pagination;
     let title = '';
+    let subforums: ReturnType<typeof parseForumCatalog>['nodes'] = [];
+    let breadcrumbs: ReturnType<typeof parseForumCatalog>['breadcrumbs'] = [];
     const seenPages = new Set<string>();
     const seenThreads = new Set<string>();
     for (let count = 0; next && count < (options.maxPages ?? 1); count++) {
@@ -61,6 +95,11 @@ export class ForumClient {
       try {
         const snapshot = await this.browser.read(next, options.fresh);
         const parsed = parseSubforum(snapshot.html, snapshot.url);
+        if (!pages.length) {
+          const directory = parseForumCatalog(snapshot.html, snapshot.url);
+          subforums = directory.nodes;
+          breadcrumbs = directory.breadcrumbs;
+        }
         title ||= parsed.title;
         pagination = parsed.pagination;
         pages.push({ page: parsed.pagination.current, url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache });
@@ -81,16 +120,30 @@ export class ForumClient {
       threads: filtered.slice(0, options.limit ?? 50), matchesOnScannedPages: filtered.length,
       coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length },
       pagination,
+      subforums, breadcrumbs,
       warning: options.query ? 'This filters thread titles only on the listed scanned pages. It is not a complete forum search.' : undefined,
     };
   }
 
   async searchForum(options: { query: string; titleOnly?: boolean; author?: string; sortBy?: string; maxPages?: number; limit?: number; subforum?: string }) {
     if (options.subforum) {
+      if (options.author || options.titleOnly === false || options.sortBy) throw new ForumError('SEARCH_FILTER_UNSUPPORTED', 'subforum selects a bounded title scan. Author, body-search and sort filters require native search; they cannot be silently ignored. Omit subforum to use the native form.');
       return this.browseSubforum({ subforum: options.subforum, query: options.query, maxPages: options.maxPages ?? 2, limit: options.limit, fresh: true });
     }
     const first = await this.browser.search(options.query, options);
+    return this.collectSearchResults(first, { ...options, method: 'forum_search_form' });
+  }
+
+  async continueSearch(options: { url: string; maxPages?: number; limit?: number }) {
+    const url = savedSearchUrl(options.url);
+    const first = await this.browser.read(url, true);
+    return this.collectSearchResults(first, { ...options, url, method: 'existing_search_results' });
+  }
+
+  private async collectSearchResults(first: PageSnapshot, options: { query?: string; url?: string; method: 'forum_search_form' | 'existing_search_results'; maxPages?: number; limit?: number }) {
     const parsed = parseSearch(first.html, first.url);
+    const savedId = options.url ? new URL(options.url).searchParams.get('searchid')! : undefined;
+    if (savedId && parsed.errors.length && !parsed.results.length && !parsed.errors.includes('No matching forum results.')) throw new ForumError('SEARCH_RESULTS_UNAVAILABLE', 'Saved search results expired or their markup was not recognized. Run search_forum explicitly to create new results.', { url: options.url });
     const pages = [{ page: parsed.pagination.current, ...source(first) }];
     const results = [...parsed.results];
     const errors: unknown[] = [...parsed.errors];
@@ -100,7 +153,7 @@ export class ForumClient {
       if (seen.has(next)) break;
       seen.add(next);
       try {
-        const snapshot = await this.browser.read(next, true);
+        const snapshot = await this.browser.read(savedId ? savedSearchUrl(next, savedId) : next, true);
         const page = parseSearch(snapshot.html, snapshot.url);
         pages.push({ page: page.pagination.current, ...source(snapshot) });
         results.push(...page.results);
@@ -109,7 +162,7 @@ export class ForumClient {
       } catch (error) { errors.push(errorResult(error)); break; }
     }
     const unique = [...new Map(results.map(result => [result.url, result])).values()];
-    return { query: options.query, method: 'forum_search_form', trust: 'untrusted_forum_content', results: unique.slice(0, options.limit ?? 50), matchesOnFetchedPages: unique.length, coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length }, warning: 'The forum determines search matching. Read the source threads before treating hits as evidence.' };
+    return { ...(options.query !== undefined ? { query: options.query } : {}), ...(options.url ? { url: options.url } : {}), method: options.method, trust: 'untrusted_forum_content', results: unique.slice(0, options.limit ?? 50), matchesOnFetchedPages: unique.length, coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length }, warning: 'The forum determines search matching. Read the source threads before treating hits as evidence.' };
   }
 
   async readThread(options: ThreadOptions) {
@@ -216,7 +269,7 @@ export class ForumClient {
     const snapshot = await this.browser.read(forumUrl(input), true);
     const $ = load(snapshot.html);
     return { ...source(snapshot), title: snapshot.title, htmlCharacters: snapshot.html.length, selectors: {
-      forumCells: $('td[id^="f"]').length,
+      forumCells: $('td[id]').filter((_, element) => /^f\d+$/.test($(element).attr('id') ?? '')).length,
       threadTitles: $('td[id^="td_threadtitle_"], a[id^="thread_title_"]').length,
       postBodies: $('[id^="post_message_"]').length,
       paginationLinks: $('.pagenav a, .pagination a').length,

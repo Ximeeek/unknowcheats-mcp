@@ -23,6 +23,8 @@ test('real stdio MCP handshake, tool calls, resources and prompts stay protocol-
     const tools = await client.listTools();
     assert(tools.tools.length >= 19);
     assert(tools.tools.some(tool => tool.name === 'read_thread'));
+    assert(tools.tools.some(tool => tool.name === 'forum_catalog'));
+    assert(tools.tools.some(tool => tool.name === 'continue_search'));
     assert(!tools.tools.some(tool => /password|cookie|post_reply|send_message/.test(tool.name)));
     const status = await client.callTool({ name: 'session_status', arguments: {} });
     const statusData = status.structuredContent as { ok: boolean; data: { state: string } };

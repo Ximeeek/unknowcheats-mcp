@@ -47,6 +47,80 @@ test('current thread reads first and latest three pages with source evidence and
   } finally { await rm(h.directory, { recursive: true, force: true }); }
 });
 
+test('catalog filters and paginates observed categories/boards without crawling thread pages', async () => {
+  const calls: string[] = [];
+  const browser = { read: async (url: string): Promise<PageSnapshot> => {
+    calls.push(url);
+    return { url, html: '<table><tr><td class="tcat"><img id="collapseimg_forumbit_1">Games</td></tr><tbody id="collapseobj_forumbit_1"><tr><td id="f2"><a href="game/">Game</a><a href="child/">Child</a></td></tr></tbody></table>', title: 'Directory', status: 200, fromCache: false, fetchedAt: '2026-12-05T00:00:00.000Z' };
+  }, search: async (): Promise<PageSnapshot> => { throw new Error('Must not search'); } };
+  const client = new ForumClient(browser, {} as LocalSearchIndex);
+  const first = await client.forumCatalog({ kind: 'forum', limit: 1 });
+  assert.equal(first.totalVisible, 3);
+  assert.equal(first.totalMatches, 2);
+  assert.equal(first.nextOffset, 1);
+  assert.equal(first.nodes[0]?.title, 'Game');
+  const second = await client.forumCatalog({ kind: 'forum', limit: 1, offset: first.nextOffset });
+  assert.equal(second.nodes[0]?.parentKey, first.nodes[0]?.key);
+  assert.equal(second.nextOffset, undefined);
+  assert.deepEqual(calls, ['https://www.unknowncheats.me/forum/', 'https://www.unknowncheats.me/forum/']);
+  assert.equal(first.coverage.recursivelyExpanded, false);
+});
+
+test('browse_subforum returns child boards on a category-only page using the same read', async () => {
+  let reads = 0;
+  const browser = { read: async (url: string): Promise<PageSnapshot> => {
+    reads++;
+    return { url, html: '<title>Parent board</title><table><tr><td id="f4"><a href="../child/">Child board</a></td></tr></table>', title: 'Parent board', status: 200, fromCache: false, fetchedAt: '2026-12-05T00:00:00.000Z' };
+  }, search: async (): Promise<PageSnapshot> => { throw new Error('Must not search'); } };
+  const result = await new ForumClient(browser, {} as LocalSearchIndex).browseSubforum({ subforum: 'parent' });
+  assert.equal(result.threads.length, 0);
+  assert.equal(result.subforums[0]?.title, 'Child board');
+  assert.equal(reads, 1);
+});
+
+test('search continuation reads saved result pages and never submits another form', async () => {
+  const calls: string[] = [];
+  const browser = { read: async (url: string): Promise<PageSnapshot> => {
+    calls.push(url);
+    const page = Number(new URL(url).searchParams.get('page') ?? 1);
+    return { url, html: `<table><tr><td id="td_threadtitle_${page}"><a href="/forum/game/${page}-topic.html">Topic ${page}</a></td></tr></table><div class="pagenav">Page ${page} of 2${page === 1 ? '<a href="search.php?searchid=123&page=2">2</a>' : ''}</div>`, title: 'Search', status: 200, fromCache: false, fetchedAt: '2026-12-05T00:00:00.000Z' };
+  }, search: async (): Promise<PageSnapshot> => { throw new Error('Must not submit a search'); } };
+  const client = new ForumClient(browser, {} as LocalSearchIndex);
+  const result = await client.continueSearch({ url: 'https://www.unknowncheats.me/forum/search.php?searchid=123', maxPages: 2 });
+  assert.equal(result.method, 'existing_search_results');
+  assert.equal(result.results.length, 2);
+  assert.equal(result.coverage.complete, true);
+  assert.equal(calls.length, 2);
+  await assert.rejects(client.continueSearch({ url: base }), error => (error as ForumError).code === 'INVALID_URL');
+  await assert.rejects(client.continueSearch({ url: 'https://www.unknowncheats.me/forum/search.php?do=process&searchid=123' }), error => (error as ForumError).code === 'INVALID_URL');
+  assert.equal(calls.length, 2, 'Invalid continuation URLs are rejected before any request');
+});
+
+test('expired saved searches return an actionable error without inferring empty results', async () => {
+  const browser = { read: async (url: string): Promise<PageSnapshot> => ({ url, html: '<div class="standard_error">Search results have expired.</div>', title: 'Forum', status: 200, fromCache: false, fetchedAt: '2026-12-05T00:00:00.000Z' }), search: async (): Promise<PageSnapshot> => { throw new Error('Must not search'); } };
+  await assert.rejects(new ForumClient(browser, {} as LocalSearchIndex).continueSearch({ url: 'https://www.unknowncheats.me/forum/search.php?searchid=123' }), error => (error as ForumError).code === 'SEARCH_RESULTS_UNAVAILABLE');
+});
+
+test('continuation rejects pagination into another search before reading it', async () => {
+  let reads = 0;
+  const browser = { read: async (url: string): Promise<PageSnapshot> => {
+    reads++;
+    return { url, html: '<table><tr><td id="td_threadtitle_1"><a href="game/1-topic.html">Topic</a></td></tr></table><div class="pagenav">Page 1 of 2<a href="search.php?searchid=999&page=2">2</a></div>', title: 'Search', status: 200, fromCache: false, fetchedAt: '2026-12-05T00:00:00.000Z' };
+  }, search: async (): Promise<PageSnapshot> => { throw new Error('Must not search'); } };
+  const result = await new ForumClient(browser, {} as LocalSearchIndex).continueSearch({ url: 'https://www.unknowncheats.me/forum/search.php?searchid=123', maxPages: 2 });
+  assert.equal(reads, 1);
+  assert.equal(result.coverage.complete, false);
+  assert.equal((result.coverage.errors[0] as { code: string }).code, 'INVALID_URL');
+});
+
+test('board-title scans reject native-only filters before fetching rather than ignoring them', async () => {
+  const browser = { read: async (): Promise<PageSnapshot> => { throw new Error('Must not read'); }, search: async (): Promise<PageSnapshot> => { throw new Error('Must not search'); } };
+  const client = new ForumClient(browser, {} as LocalSearchIndex);
+  for (const filter of [{ author: 'Writer' }, { titleOnly: false }, { sortBy: 'lastpost' }]) {
+    await assert.rejects(client.searchForum({ subforum: 'game', query: 'Example', ...filter }), error => (error as ForumError).code === 'SEARCH_FILTER_UNSUPPORTED');
+  }
+});
+
 test('default post budget retains all latest pages before the old first-page posts', async () => {
   const h = await harness(undefined, 20);
   try {
