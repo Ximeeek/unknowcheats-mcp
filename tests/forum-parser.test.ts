@@ -132,8 +132,8 @@ test('quoted code is separated from the current author code', () => {
 });
 
 test('user metadata preserves signed reputation and explicit fields', () => {
-  const html = `<h1>Writer</h1><dl><dt>Join Date:</dt><dd>December 2020</dd>
-    <dt>Posts:</dt><dd>1,203</dd><dt>Reputation:</dt><dd>-42</dd><dt>Rep Power:</dt><dd>7</dd></dl>`;
+  const html = `<div id="profile_main"><h1>Writer</h1><dl><dt>Join Date:</dt><dd>December 2020</dd>
+    <dt>Posts:</dt><dd>1,203</dd><dt>Reputation:</dt><dd>-42</dd><dt>Rep Power:</dt><dd>7</dd></dl></div>`;
   const result = parseUser(html, `${origin}members/9.html`);
   assert.equal(result.name, 'Writer');
   assert.equal(result.userId, 9);

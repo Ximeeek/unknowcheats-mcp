@@ -1,3 +1,4 @@
+import { ForumError } from './errors.js';
 import { load, type CheerioAPI } from 'cheerio';
 import { publicUrl } from './urls.js';
 
@@ -20,7 +21,7 @@ export interface ForumPost {
   text: string; codeBlocks: CodeBlock[]; quotes: string[]; links: Link[];
 }
 export interface ParsedForumIndex { title: string; forums: ForumLink[] }
-export interface ParsedSubforum { title: string; threads: ThreadSummary[]; pagination: Pagination }
+export interface ParsedSubforum { title: string; threads: ThreadSummary[]; pagination: Pagination; recognizedEmpty: boolean }
 export interface ParsedThread { id?: number; title: string; posts: ForumPost[]; pagination: Pagination }
 export interface SearchResult extends ThreadSummary { kind: 'thread' | 'post'; snippet?: string }
 export interface ParsedSearch { results: SearchResult[]; pagination: Pagination; errors: string[] }
@@ -214,7 +215,7 @@ function threadRows($: CheerioAPI, url: string): ThreadSummary[] {
 
 export function parseSubforum(html: string, url: string): ParsedSubforum {
   const $ = load(html);
-  return { title: title($), threads: threadRows($, url), pagination: pagination($, url) };
+  return { title: title($), threads: threadRows($, url), pagination: pagination($, url), recognizedEmpty: $('#threadslist, #threadbits_forum, [id^=threadbits_forum_], .threadlist').length > 0 && /(?:no (?:threads|posts)|there are no threads|does not contain any threads)/i.test($('body').text()) };
 }
 
 function timestamp($: CheerioAPI, post: ReturnType<CheerioAPI>): { dateLabel?: string; createdAt?: string } {
@@ -315,16 +316,16 @@ export function parseSearch(html: string, url: string): ParsedSearch {
   return { results, pagination: pagination($, url), errors: [...new Set(errors)] };
 }
 
-function labeledFields($: CheerioAPI): Record<string, string> {
+function labeledFields($: CheerioAPI, root: ReturnType<CheerioAPI>): Record<string, string> {
   const fields: Record<string, string> = {};
-  $('dt').each((_, item) => {
+  root.find('dt').each((_, item) => {
     const key = inline($(item).text()).replace(/:$/, '');
     const value = inline($(item).next('dd').text());
     if (key && value && key.length < 80 && value.length < 1000) fields[key] = value;
   });
-  $('tr').each((_, item) => {
+  root.find('tr').each((_, item) => {
     const cells = $(item).children('th,td');
-    if (cells.length !== 2) return;
+    if (cells.length !== 2 || cells.find('input,form,select,button').length) return;
     const key = inline(cells.eq(0).text()).replace(/:$/, '');
     const value = inline(cells.eq(1).text());
     if (key && value && key.length < 80 && value.length < 1000) fields[key] = value;
@@ -334,22 +335,48 @@ function labeledFields($: CheerioAPI): Record<string, string> {
 
 export function parseUser(html: string, url: string): ParsedUser {
   const $ = load(html);
-  $('script,style,noscript').remove();
-  const fields = labeledFields($);
-  const body = inline($('body').text());
+  $('script,style,noscript,form').remove();
+  const coordinate = new URL(url);
+  const userId = number(coordinate.pathname.match(/\/members\/(\d+)/)?.[1]) ?? number(coordinate.pathname === '/forum/member.php' ? coordinate.searchParams.get('u') ?? undefined : undefined);
+  if (!userId) throw new ForumError('INVALID_URL', 'The source is not a supported member profile.');
+  const explicit = $('#profile, #profile_content, #profile_main, .memberprofile').first();
+  const classic = $('#main_userinfo, #stats, #stats_mini, #aboutme');
+  if (!explicit.length && (!$('#main_userinfo').length || !$('#username_box h1').length || !$('#stats, #stats_mini').length)) throw new ForumError('PARSE_ERROR', 'The member profile container was not recognized.', { url });
+  const root = explicit.length ? explicit : $('<section>').append(classic.clone());
+  const heading = root.find('#username .username, #username span[style], #username, .member_username, #username_box h1, h1 .username, h1, .bigusername').first().clone();
+  heading.find('img, .status, .online, .offline, .userstatus, .smallfont, [aria-hidden="true"]').remove();
+  const name = inline(heading.text()).replace(/\s+(.+?) is (?:offline|online(?: now)?)$/i, '').trim();
+  const fieldScopes = root.find('dl, #view-statistics, #view-aboutme, #stats, .profilefields, table').filter((_, item) => {
+    const node = $(item);
+    return !node.find('table').length && /(?:Join Date|Joined|(?:Total )?Posts|Rep(?:utation)?(?: Power)?):?/i.test(node.text());
+  });
+  if (!name || !fieldScopes.length) throw new ForumError('PARSE_ERROR', 'The member profile template or display name was not recognized.', { url });
+  const fields = Object.assign({}, ...fieldScopes.toArray().map(item => labeledFields($, $('<section>').append($(item).clone())))) as Record<string, string>;
+  for (const key of Object.keys(fields)) if (/^(?:User Name|Password|Remember Me)$/i.test(key)) delete fields[key];
+  const body = inline(classic.length || explicit.length ? root.text() : fieldScopes.text());
   const field = (pattern: RegExp, fallback: RegExp): string | undefined => Object.entries(fields).find(([key]) => pattern.test(key))?.[1] ?? body.match(fallback)?.[1]?.trim();
   const joined = field(/^join(?:ed| date)?$/i, /Join Date:\s*([A-Za-z]+\s+\d{4})/i);
-  const postCount = number(field(/^posts?(?: count| total)?$/i, /(?:Total )?Posts:\s*([\d,]+)/i));
+  const postCount = number(field(/^(?:total )?posts?(?: count| total)?$/i, /(?:Total )?Posts:\s*([\d,]+)/i));
   const reputation = number(field(/^reputation$/i, /Reputation:\s*(-?[\d,]+)/i));
   const repPower = number(field(/^rep(?:utation)? power$/i, /Rep(?:utation)? Power:\s*(-?[\d,]+)/i));
-  const userId = number(new URL(url).pathname.match(/\/members\/(\d+)/)?.[1]) ?? number(new URL(url).searchParams.get('u') ?? undefined);
-  const heading = inline($('#username, .member_username, h1 .username, h1, .bigusername').first().text());
-  const name = heading || title($).replace(/^View Profile:\s*/i, '');
-  return { name, profileUrl: url, ...(userId ? { userId } : {}), ...(joined ? { joined } : {}), ...(postCount !== undefined ? { postCount } : {}), ...(reputation !== undefined ? { reputation } : {}), ...(repPower !== undefined ? { repPower } : {}), fields };
+  return { name, profileUrl: url, userId, ...(joined ? { joined } : {}), ...(postCount !== undefined ? { postCount } : {}), ...(reputation !== undefined ? { reputation } : {}), ...(repPower !== undefined ? { repPower } : {}), fields };
 }
 
 export function parseDownload(html: string, url: string): ParsedDownload {
   const $ = load(html);
+  $('script,style,noscript,form').remove();
+  const coordinate = new URL(url);
+  if (coordinate.pathname !== '/forum/downloads.php' || coordinate.searchParams.get('do') !== 'file' || !/^[1-9]\d*$/.test(coordinate.searchParams.get('id') ?? '')) throw new ForumError('INVALID_URL', 'The source is not a supported file description.');
+  const descriptions = $('.download-description, #download_description, .file-description, #file_description');
+  const tables = $('table').filter((_, element) => {
+    const node = $(element);
+    const labels = new Set(node.find('tr').toArray().map(row => inline($(row).children('td,th').first().text()).replace(/:$/, '').toLowerCase()));
+    return !node.find('table').length && labels.has('file name') && labels.has('description') && ['author', 'date added', 'sha256'].some(label => labels.has(label));
+  });
+  const container = $('#download, #download_details, #file_details, .download-details').first();
+  if (!descriptions.length && !tables.length) throw new ForumError('PARSE_ERROR', 'The file description template was not recognized.', { url });
+  const root = tables.length ? $('<section>').append(tables.clone()) : container.length ? container : $('<section>').append(descriptions.clone());
+  // Links may be siblings of classic detail tables; bind direct downloads to this file ID.
   const files: DownloadLink[] = [];
   const seen = new Set<string>();
   $('a[href]').each((_, item) => {
@@ -357,11 +384,19 @@ export function parseDownload(html: string, url: string): ParsedDownload {
     const href = absolute(anchor.attr('href'), url);
     if (!href || seen.has(href)) return;
     const parsed = new URL(href);
-    if (!/attachment\.php$/i.test(parsed.pathname) && !(parsed.pathname.endsWith('downloads.php') && /^(?:download|dl)$/i.test(parsed.searchParams.get('do') ?? ''))) return;
+    const attachment = /attachment\.php$/i.test(parsed.pathname) && (container.length ? container.find(anchor).length > 0 : descriptions.parent().find(anchor).length > 0);
+    const ownDownload = parsed.origin === coordinate.origin && parsed.pathname === coordinate.pathname && /^(?:download|dl)$/i.test(parsed.searchParams.get('do') ?? '') && parsed.searchParams.get('id') === coordinate.searchParams.get('id');
+    if (!attachment && !ownDownload) return;
     seen.add(href);
     const size = inline(anchor.closest('tr,li,.attachment').text()).match(/\b\d+(?:[.,]\d+)?\s*(?:[KMGT]i?B|bytes)\b/i)?.[0];
     files.push({ name: inline(anchor.text()) || parsed.searchParams.get('id') || 'attachment', url: href, ...(size ? { size } : {}) });
   });
-  const descriptionNode = $('.download-description, #download_description, .description, .postcontent').first();
-  return { title: title($), description: descriptionNode.length ? textWithBreaks($, descriptionNode) : '', files, fields: labeledFields($) };
+  let description = descriptions.length ? textWithBreaks($, descriptions.first()) : '';
+  if (!description) {
+    const descriptionRow = tables.find('tr').filter((_, row) => /^Description:?$/i.test(inline($(row).children('td,th').first().text()))).first();
+    const cells = descriptionRow.children('td,th');
+    const body = cells.length > 1 ? cells.last() : descriptionRow.next('tr').children('td,th').first();
+    if (body.length) description = textWithBreaks($, body);
+  }
+  return { title: title($), description, files, fields: labeledFields($, root) };
 }

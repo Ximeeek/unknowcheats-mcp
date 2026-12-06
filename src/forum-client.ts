@@ -34,6 +34,37 @@ function savedSearchUrl(input: string, expectedId?: string): string {
   return url.href;
 }
 
+function assertThreadIdentity(requestedUrl: string, snapshot: PageSnapshot): void {
+  const expected = threadIdentity(requestedUrl);
+  const resolved = threadIdentity(snapshot.url);
+  const $ = load(snapshot.html);
+  const declared = $('link[rel="canonical"]').attr('href');
+  const canonical = declared ? threadIdentity(new URL(declared, snapshot.url).href) : undefined;
+  if (expected && (resolved !== expected || canonical && canonical !== expected)) throw new ForumError('SOURCE_MISMATCH', 'The returned page belongs to a different thread.', { requestedUrl, resolvedUrl: snapshot.url, requestedThreadId: expected, resolvedThreadId: resolved ?? null, canonicalThreadId: canonical ?? null });
+}
+function assertBoardIdentity(root: string, snapshot: PageSnapshot): void {
+  if (catalogUrl(snapshot.url) === root) return;
+  const $ = load(snapshot.html);
+  const canonical = $('link[rel="canonical"]').attr('href');
+  if (canonical && catalogUrl(new URL(canonical, snapshot.url).href) === root) return;
+  const numeric = new URL(root).searchParams.get('f');
+  const selected = $('#forumjump select[name="f"] option[selected], select#forumjump option[selected]').attr('value');
+  if (numeric && numeric === selected) return;
+  throw new ForumError('SOURCE_MISMATCH', 'The returned board differs from the requested board.', { requestedUrl: root, resolvedUrl: snapshot.url });
+}
+function profileIdentity(input: string): number {
+  const url = new URL(forumUrl(input));
+  const raw = url.pathname.match(/^\/forum\/members\/([1-9]\d*)(?:-[^/]*)?\.html$/)?.[1]
+    ?? (url.pathname === '/forum/member.php' ? url.searchParams.get('u') : undefined);
+  if (!raw) throw new ForumError('INVALID_URL', 'Expected a member profile URL or positive numeric user ID.');
+  return Number(raw);
+}
+function fileIdentity(input: string): number {
+  const url = new URL(forumUrl(input));
+  if (url.pathname !== '/forum/downloads.php' || url.searchParams.get('do') !== 'file' || !url.searchParams.has('id')) throw new ForumError('INVALID_URL', 'Expected a downloads.php?do=file&id=... description URL.');
+  return Number(url.searchParams.get('id'));
+}
+
 function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean) {
   return {
     ...post,
@@ -79,7 +110,9 @@ export class ForumClient {
   }
 
   async browseSubforum(options: { subforum: string; page?: number; maxPages?: number; query?: string; limit?: number; fresh?: boolean }) {
-    const firstUrl = pageUrl(subforumUrl(options.subforum), options.page ?? 1);
+    const root = catalogUrl(options.subforum);
+    if (root === FORUM_HOME) throw new ForumError('INVALID_URL', 'browse_subforum requires a specific board or category.');
+    const firstUrl = pageUrl(root, options.page ?? 1);
     let next: string | undefined = firstUrl;
     const pages: ({ page: number } & ReturnType<typeof source>)[] = [];
     const threads: ReturnType<typeof parseSubforum>['threads'] = [];
@@ -95,9 +128,11 @@ export class ForumClient {
       seenPages.add(next);
       try {
         const snapshot = await this.browser.read(next, options.fresh);
+        assertBoardIdentity(root, snapshot);
         const parsed = parseSubforum(snapshot.html, snapshot.url);
+        const directory = parseForumCatalog(snapshot.html, snapshot.url);
+        if (!parsed.threads.length && !directory.nodes.length && !parsed.recognizedEmpty) throw new ForumError('PARSE_ERROR', 'The returned page is not a recognized board, child-board directory or explicit empty-thread listing.', { url: snapshot.url });
         if (!pages.length) {
-          const directory = parseForumCatalog(snapshot.html, snapshot.url);
           subforums = directory.nodes;
           breadcrumbs = directory.breadcrumbs;
         }
@@ -171,6 +206,7 @@ export class ForumClient {
     const fresh = options.fresh ?? true;
     const first = await this.browser.read(url, fresh);
     const initial = parseThread(first.html, first.url);
+    assertThreadIdentity(url, first);
     if (!initial.posts.length) throw new ForumError('PARSE_ERROR', 'The page loaded but no forum posts could be parsed.', { url: first.url, title: first.title });
     const total = initial.pagination.total;
     const recentCount = options.page === undefined ? options.recentPages ?? 3 : 0;
@@ -188,6 +224,7 @@ export class ForumClient {
       try {
         const snapshot = await this.browser.read(pageUrl(first.url, page), fresh);
         const parsed = parseThread(snapshot.html, snapshot.url);
+        assertThreadIdentity(first.url, snapshot);
         if (!parsed.posts.length || parsed.pagination.current !== page) throw new ForumError('PAGE_MISMATCH', 'The requested page did not return the expected forum posts.', { requested: page, returned: parsed.pagination.current, url: snapshot.url });
         parsedPages.set(page, { snapshot, parsed });
       } catch (error) {
@@ -233,6 +270,7 @@ export class ForumClient {
     if (target.pathname === '/forum/showpost.php' && target.searchParams.has('p')) target.pathname = '/forum/showthread.php';
     const snapshot = await this.browser.read(forumUrl(target.href), true);
     const parsed = parseThread(snapshot.html, snapshot.url);
+    assertThreadIdentity(input, snapshot);
     const posts = postId ? parsed.posts.filter(post => post.id === postId) : parsed.posts;
     if (!posts.length) throw new ForumError('POST_NOT_FOUND', 'No matching post was returned by this page.');
     return { ...source(snapshot), title: parsed.title, posts: posts.slice(0, 3).map(post => truncatePost(post, 10_000, true)) };
@@ -246,12 +284,16 @@ export class ForumClient {
 
   async userProfile(input: string) {
     const url = /^\d+$/.test(input) ? `${FORUM_HOME}members/${input}.html` : forumUrl(input);
+    const expected = profileIdentity(url);
     const snapshot = await this.browser.read(url);
+    if (profileIdentity(snapshot.url) !== expected) throw new ForumError('SOURCE_MISMATCH', 'The returned profile differs from the requested member.', { requestedUrl: url, resolvedUrl: snapshot.url });
     return { ...source(snapshot), ...parseUser(snapshot.html, snapshot.url), warning: 'Reputation is a community signal; it does not establish that a claim or file is correct.' };
   }
 
   async attachmentInfo(input: string) {
+    const expected = fileIdentity(input);
     const snapshot = await this.browser.read(forumUrl(input));
+    if (fileIdentity(snapshot.url) !== expected) throw new ForumError('SOURCE_MISMATCH', 'The returned description belongs to a different file.', { requestedUrl: input, resolvedUrl: snapshot.url });
     const parsed = parseDownload(snapshot.html, snapshot.url);
     return { ...source(snapshot), ...parsed, description: unicodeSlice(parsed.description, 0, 10_000), downloaded: false };
   }
