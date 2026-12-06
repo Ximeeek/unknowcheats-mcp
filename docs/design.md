@@ -1,9 +1,9 @@
 # Tool analysis and architecture
 
-Reviewed **2026-12-05** for the independent, unofficial `unknowcheats-mcp`
+Reviewed **2026-12-06** for the independent, unofficial `unknowcheats-mcp`
 project, version 0.1.0. UnknownCheats does not maintain or endorse this server.
 The current interface has 23 tools, one guide resource and one research prompt;
-86 automated tests exercise its offline behavior. Setup is documented in the
+102 automated tests exercise its offline behavior. Setup is documented in the
 [README](../README.md), and capability gaps in the
 [agent assessment](agent-capabilities.md).
 
@@ -76,7 +76,31 @@ scripts alone do not establish a challenge. Authentication diagnostics use
 non-post session markers or logout links and report only state/source, never
 marker values; cookie presence is separate evidence.
 
-Search fills the actual advanced form and clicks its search button, keeping fields scoped to that form rather than unrelated navbar searches or preference controls. Its anti-CSRF token remains in the browser and is never serialized into a tool result. Pending searches can consume verified results without another POST. If verification instead returns the empty advanced form, the next call submits the requested query once; a form that still returns without results is a search failure. Unknown result markup is reported explicitly, not treated as an empty successful search. Browsing and search retain partial-page errors rather than presenting incomplete results as a complete crawl. Session limits stop repeated failed requests; no challenge-solving or identity-rotation fallback exists.
+Search fills the actual advanced form and clicks its search button, keeping fields scoped to that form rather than unrelated navbar searches or preference controls. Its anti-CSRF token remains in the browser and is never serialized into a tool result. Pending searches can consume verified results without another POST. If verification instead returns the empty advanced form, the next call submits the requested query once; a form that still returns without results is a search failure. Unknown result markup is reported explicitly, not treated as an empty successful search. Browsing and search retain partial-page errors rather than presenting incomplete results as a complete crawl. Member search stays in that browser even when public page reads use the optional helper.
+
+## Optional unattended HTML transport
+
+`html-solver.ts` sends only validated public page GET requests to a configured
+loopback FlareSolverr-compatible helper. `UC_TRANSPORT=solver` bypasses ordinary
+browser startup; `auto` retains the existing browser-first behavior and recovers
+only typed `CHALLENGE_REQUIRED` failures when the helper is configured. Explicit
+`browser` mode, login failures and rate limits never change into guest reads.
+Existing native search result IDs stay in the member browser under `auto`.
+
+The helper uses a temporary browser per request and returns rendered HTML to the
+same parsers/index. Its cookies and driver errors are discarded. Selenium's
+synthetic 200 is represented internally as unknown status 0, and public source
+metadata reports `httpStatus: null` with `solver_html` transport. Reads serialize,
+enforce pacing, response/envelope byte limits, a real deadline, a bounded pending
+queue and a 32 MiB serialized cache. Cache clear generations prevent older work
+from refilling a cleared cache. Closing MCP drains accepted helper work. The
+normal browser/profile lifecycle remains independent; solver-only session close
+does not attach, lock, launch or close a normal browser.
+
+Stateful browser operations return `BROWSER_REQUIRED` in solver-only mode.
+Bounded board-title search works through page reads. Direct attachment downloads
+and native submission routes are excluded from helper reads. See
+[deployment details and live evidence](unattended-html.md).
 
 `continue_search` accepts an existing native search ID, validates subsequent
 pagination against that same ID and reuses the result collector without another

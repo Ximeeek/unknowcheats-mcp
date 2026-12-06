@@ -13,7 +13,11 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "docs",
+    "compose.html-solver.yaml",
+    "mcp.solver.example.json",
+    "scripts/start-html-solver.ps1"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -21,6 +25,7 @@
     "test": "tsx --test tests/*.test.ts",
     "test:live": "tsx scripts/live-smoke.ts",
     "test:live:mcp": "npm run build && tsx scripts/live-mcp.ts",
+    "test:live:solver": "npm run build && tsx scripts/solver-live.ts",
     "test:live:catalog": "npm run build && tsx scripts/live-catalog.ts",
     "test:session": "npm run build && tsx scripts/session-smoke.ts",
     "start": "node dist/cli.js serve",

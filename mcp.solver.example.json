@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "unknowncheats": {
+      "command": "node",
+      "args": ["/absolute/path/to/unknowcheats-mcp/dist/cli.js", "serve"],
+      "env": {
+        "UC_TRANSPORT": "solver",
+        "UC_HTML_SOLVER_URL": "http://127.0.0.1:8191",
+        "UC_HTML_SOLVER_TIMEOUT_MS": "60000",
+        "UC_HEADLESS": "true"
+      }
+    }
+  }
+}

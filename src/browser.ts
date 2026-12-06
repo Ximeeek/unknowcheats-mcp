@@ -13,6 +13,7 @@ import { downloadInChrome, attachmentUrl } from './download.js';
 import { readInBrowser } from './browser-read.js';
 import { isForumDocument, sameForumPage, summarizeCookies, type CookieSummary } from './session-evidence.js';
 import { launchCamoufox } from './camoufox.js';
+import { HtmlSolverClient } from './html-solver.js';
 
 export interface PageSnapshot {
   url: string;
@@ -21,10 +22,12 @@ export interface PageSnapshot {
   status: number;
   fetchedAt: string;
   fromCache: boolean;
-  transport?: 'navigation' | 'existing_document' | 'browser_fetch';
+  transport?: 'navigation' | 'existing_document' | 'browser_fetch' | 'solver_html';
   cloudflareChallenge?: boolean;
 }
 export interface SessionStatus {
+  transport?: Config['transport'];
+  htmlSolver?: ReturnType<HtmlSolverClient['status']> & { fallbackTriggered?: boolean };
   state: 'not_started' | 'ready' | 'challenge' | 'login_required' | 'rate_limited' | 'unavailable';
   authenticated: boolean;
   username?: string;
@@ -70,8 +73,12 @@ export class BrowserSession {
   private searchCache = new Map<string, CacheEntry>();
   private metrics = { navigations: 0, browserFetches: 0, documentReuses: 0, cacheHits: 0 };
   private browserId?: string;
+  private readonly solver: HtmlSolverClient;
+  private solverPreferred = false;
 
-  constructor(readonly config: Config) {}
+  constructor(readonly config: Config, dependencies: { solver?: HtmlSolverClient } = {}) {
+    this.solver = dependencies.solver ?? new HtmlSolverClient(config);
+  }
 
   private async lock(): Promise<void> {
     await mkdir(this.config.dataDir, { recursive: true, mode: 0o700 });
@@ -190,9 +197,12 @@ export class BrowserSession {
   }
 
   /** All operations share one navigation queue; a rejected task cannot poison it. */
-  withPage<T>(task: (page: Page) => Promise<T>): Promise<T> {
+  withPage<T>(task: (page: Page) => Promise<T>, recover?: (error: unknown) => Promise<T>): Promise<T> {
+    if (this.closing) return Promise.reject(new ForumError('SESSION_CLOSED', 'The browser session is shutting down.'));
+    if (this.config.transport === 'solver') return Promise.reject(new ForumError('BROWSER_REQUIRED', 'This operation requires the normal browser session. Use UC_TRANSPORT=browser or auto for member search, sign-in and managed downloads; solver mode supports public reads and bounded board-title search.'));
     const next = this.queue.then(async () => {
       try { return await task(await this.start()); }
+      catch (error) { if (recover) return await recover(error); throw error; }
       finally { await this.saveCheckpoint(); }
     });
     this.queue = next.catch(() => {});
@@ -370,10 +380,14 @@ export class BrowserSession {
   }
 
   async read(input: string, fresh = false): Promise<PageSnapshot> {
+    if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
     const url = forumUrl(input);
+    const nativeSearchResult = new URL(url).pathname === '/forum/search.php' && new URL(url).searchParams.has('searchid');
+    if (this.config.transport === 'solver' || this.solverPreferred && !nativeSearchResult) return this.solver.get(url, { fresh });
     const cached = this.cache.get(url);
     if (!fresh && cached && cached.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...cached.snapshot, fromCache: true }; }
     return this.withPage(async page => {
+      if (this.solverPreferred && !nativeSearchResult) return this.solver.get(url, { fresh });
       // Recheck after acquiring the queue: concurrent identical reads share the result.
       const existing = this.cache.get(url);
       if (!fresh && existing && existing.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...existing.snapshot, fromCache: true }; }
@@ -381,6 +395,11 @@ export class BrowserSession {
       this.cache.set(url, { snapshot, expiresAt: Date.now() + this.config.cacheTtlMs });
       while (this.cache.size > this.config.maxCachePages) this.cache.delete(this.cache.keys().next().value!);
       return snapshot;
+    }, async error => {
+      if (nativeSearchResult || this.config.transport === 'browser' || !this.config.htmlSolverUrl || !(error instanceof ForumError) || error.code !== 'CHALLENGE_REQUIRED') throw error;
+      this.solverPreferred = true;
+      this.cache.clear();
+      return this.solver.get(url, { fresh });
     });
   }
 
@@ -502,11 +521,11 @@ export class BrowserSession {
 
   async status(): Promise<SessionStatus> {
     // Do not start Chrome solely to inspect status.
-    return this.queue.then(() => this.page && !this.page.isClosed() ? this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless, keepBrowserAlive: this.config.keepBrowserAlive, browserEngine: this.config.browserEngine });
+    return this.queue.then(async () => ({ ...(this.page && !this.page.isClosed() ? await this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless, keepBrowserAlive: this.config.keepBrowserAlive, browserEngine: this.config.browserEngine }), transport: this.config.transport, htmlSolver: { ...this.solver.status(), fallbackTriggered: this.solverPreferred } }));
   }
 
-  cacheStats() { return { pages: this.cache.size, searchResults: this.searchCache.size, ttlMs: this.config.cacheTtlMs, requests: { ...this.metrics } }; }
-  clearCache(): { removed: number } { const removed = this.cache.size + this.searchCache.size; this.cache.clear(); this.searchCache.clear(); return { removed }; }
+  cacheStats() { return { pages: this.cache.size, searchResults: this.searchCache.size, ttlMs: this.config.cacheTtlMs, requests: { ...this.metrics }, htmlSolver: this.solver.status() }; }
+  clearCache(): { removed: number } { const removed = this.cache.size + this.searchCache.size + this.solver.clearCache(); this.cache.clear(); this.searchCache.clear(); return { removed }; }
 
   async download(input: string, expectedSha256?: string) {
     if (!this.config.enableDownloads) throw new ForumError('DOWNLOADS_DISABLED', 'Set UC_ENABLE_DOWNLOADS=true in the MCP server configuration to enable explicit attachment downloads.');
@@ -564,6 +583,7 @@ export class BrowserSession {
 
   /** Explicit user action: close only this dedicated Chrome; retain the profile. */
   async closeSession(): Promise<{ closed: boolean; detached: boolean; profileRetained: true }> {
+    if (this.config.transport === 'solver') { this.solver.clearCache(); return { closed: false, detached: false, profileRetained: true }; }
     const task = this.queue.then(async () => {
       if (!this.ownsLock) await this.lock();
       if (this.config.browserEngine !== 'camoufox' && !this.browser?.isConnected()) this.browser = await this.connectFromPortFile(this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile'));
@@ -579,6 +599,7 @@ export class BrowserSession {
   async close(): Promise<void> {
     this.closing = true;
     await this.queue.catch(() => {});
+    await this.solver.close();
     await this.disconnect(!this.config.keepBrowserAlive);
   }
 }

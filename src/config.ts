@@ -1,8 +1,13 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { ForumError } from './errors.js';
 
 export interface Config {
+  transport: 'auto' | 'browser' | 'solver';
+  htmlSolverUrl?: string;
+  htmlSolverTimeoutMs: number;
+  maxHtmlResponseBytes: number;
   dataDir: string;
   chromePath?: string;
   browserEngine: 'chromium' | 'camoufox';
@@ -40,6 +45,11 @@ function boolean(env: NodeJS.ProcessEnv, key: string, fallback: boolean): boolea
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const transport = env.UC_TRANSPORT?.trim() || 'auto';
+  if (!['auto', 'browser', 'solver'].includes(transport)) throw new ForumError('INVALID_CONFIG', 'UC_TRANSPORT must be auto, browser or solver.');
+  const solverInput = env.UC_HTML_SOLVER_URL?.trim();
+  const htmlSolverUrl = solverInput ? validateHtmlSolverUrl(solverInput) : undefined;
+  if (transport === 'solver' && !htmlSolverUrl) throw new ForumError('INVALID_CONFIG', 'UC_TRANSPORT=solver requires UC_HTML_SOLVER_URL.');
   const base = process.platform === 'win32'
     ? env.LOCALAPPDATA ?? path.join(homedir(), 'AppData', 'Local')
     : env.XDG_DATA_HOME ?? path.join(homedir(), '.local', 'share');
@@ -50,6 +60,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (browserEngine === 'camoufox' && env.UC_ATTACH_PROFILE_DIR) throw new Error('Camoufox uses its own Firefox profile. Unset UC_ATTACH_PROFILE_DIR.');
   if (browserEngine === 'camoufox' && keepBrowserAlive) throw new Error('Camoufox retains its profile but closes on MCP disconnect. Set UC_KEEP_BROWSER_ALIVE=false.');
   return {
+    transport: transport as Config['transport'], htmlSolverUrl,
+    htmlSolverTimeoutMs: integer(env, 'UC_HTML_SOLVER_TIMEOUT_MS', 60_000, 1000, 120_000),
+    maxHtmlResponseBytes: integer(env, 'UC_MAX_HTML_RESPONSE_BYTES', 4 * 1024 * 1024, 65_536, 16 * 1024 * 1024),
     dataDir, browserEngine,
     camoufoxRuntimeDir: path.resolve(env.UC_CAMOUFOX_RUNTIME_DIR ?? path.join(dataDir, 'camoufox-runtime')),
     camoufoxExecutable: env.UC_CAMOUFOX_EXECUTABLE ? path.resolve(env.UC_CAMOUFOX_EXECUTABLE) : undefined,
@@ -67,6 +80,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     enableDownloads: boolean(env, 'UC_ENABLE_DOWNLOADS', false),
     browserStartTimeoutMs: integer(env, 'UC_BROWSER_START_TIMEOUT_MS', 30_000, 1000, 120_000),
   };
+}
+
+/** Only a local helper, with no URL credentials, proxy hosts or arbitrary paths. */
+export function validateHtmlSolverUrl(value: string): string {
+  const match = /^http:\/\/(127\.0\.0\.1|\[::1\]):([1-9]\d{0,4})(?:\/v1|\/)?$/.exec(value);
+  if (!match || match[0] !== value || Number(match[2]) > 65535) throw new ForumError('INVALID_CONFIG', 'UC_HTML_SOLVER_URL must be an HTTP loopback URL with an explicit valid port and optional /v1 path.');
+  return `http://${match[1]}:${Number(match[2])}/v1`;
 }
 
 export function findChrome(config: Config): string {

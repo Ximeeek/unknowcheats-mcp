@@ -1,0 +1,94 @@
+{
+  "checkedAt": "2026-12-06T15:24:28.365Z",
+  "result": "passed",
+  "transport": "real_child_process_stdio",
+  "manualInteraction": false,
+  "reportContainsPostText": false,
+  "checks": [
+    {
+      "name": "real MCP stdio discovery",
+      "status": "passed",
+      "metadata": {
+        "tools": 23
+      }
+    },
+    {
+      "name": "normal browser remains unstarted before public reads",
+      "status": "passed",
+      "metadata": {}
+    },
+    {
+      "name": "actual native forum directory through unattended HTML",
+      "status": "passed",
+      "metadata": {
+        "categories": 8,
+        "forums": 231,
+        "visibleNodes": 239,
+        "transport": "solver_html",
+        "httpStatus": null
+      }
+    },
+    {
+      "name": "live board listing",
+      "status": "passed",
+      "metadata": {
+        "threads": 5,
+        "pages": 1
+      }
+    },
+    {
+      "name": "attributable native thread page",
+      "status": "passed",
+      "metadata": {
+        "posts": 2,
+        "completeRequestedPage": true,
+        "transport": "solver_html"
+      }
+    },
+    {
+      "name": "exact live post lookup",
+      "status": "passed",
+      "metadata": {
+        "exactMessageVerified": true
+      }
+    },
+    {
+      "name": "inert code extraction uses native parsed posts",
+      "status": "passed",
+      "metadata": {
+        "returnedBlocks": 0,
+        "codeExecuted": false
+      }
+    },
+    {
+      "name": "bounded board-title search remains available",
+      "status": "passed",
+      "metadata": {
+        "method": "subforum_scan"
+      }
+    },
+    {
+      "name": "native member search remains an explicit normal-browser operation",
+      "status": "passed",
+      "metadata": {
+        "code": "BROWSER_REQUIRED"
+      }
+    },
+    {
+      "name": "public reads never start or attach the normal browser",
+      "status": "passed",
+      "metadata": {
+        "browserStarted": false,
+        "authenticated": false,
+        "solverRequests": 5
+      }
+    },
+    {
+      "name": "stdio protocol remains clean",
+      "status": "passed",
+      "metadata": {
+        "stderrBytes": 0
+      }
+    }
+  ]
+}

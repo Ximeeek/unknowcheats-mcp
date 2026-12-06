@@ -19,7 +19,7 @@ export interface ThreadOptions {
 }
 
 function source(snapshot: PageSnapshot) {
-  return { url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache, transport: snapshot.transport, httpStatus: snapshot.status, trust: 'untrusted_forum_content' };
+  return { url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache, transport: snapshot.transport, httpStatus: snapshot.transport === 'solver_html' ? null : snapshot.status, ...(snapshot.transport === 'solver_html' ? { httpStatusSource: 'unknown' } : {}), trust: 'untrusted_forum_content' };
 }
 
 function savedSearchUrl(input: string, expectedId?: string): string {
@@ -80,7 +80,7 @@ export class ForumClient {
   async browseSubforum(options: { subforum: string; page?: number; maxPages?: number; query?: string; limit?: number; fresh?: boolean }) {
     const firstUrl = pageUrl(subforumUrl(options.subforum), options.page ?? 1);
     let next: string | undefined = firstUrl;
-    const pages: { page: number; url: string; fetchedAt: string; fromCache: boolean }[] = [];
+    const pages: ({ page: number } & ReturnType<typeof source>)[] = [];
     const threads: ReturnType<typeof parseSubforum>['threads'] = [];
     const errors: { url: string; error: ReturnType<typeof errorResult> }[] = [];
     let pagination;
@@ -102,7 +102,7 @@ export class ForumClient {
         }
         title ||= parsed.title;
         pagination = parsed.pagination;
-        pages.push({ page: parsed.pagination.current, url: snapshot.url, fetchedAt: snapshot.fetchedAt, fromCache: snapshot.fromCache });
+        pages.push({ page: parsed.pagination.current, ...source(snapshot) });
         for (const thread of parsed.threads) {
           if (!seenThreads.has(String(thread.id ?? thread.url))) { threads.push(thread); seenThreads.add(String(thread.id ?? thread.url)); }
         }
@@ -191,7 +191,7 @@ export class ForumClient {
         parsedPages.set(page, { snapshot, parsed });
       } catch (error) {
         errors.push({ page, error: errorResult(error) });
-        if (error instanceof ForumError && ['CHALLENGE_REQUIRED', 'RATE_LIMITED', 'LOGIN_REQUIRED'].includes(error.code)) break;
+        if (error instanceof ForumError && ['CHALLENGE_REQUIRED', 'RATE_LIMITED', 'LOGIN_REQUIRED', 'HTML_SOLVER_FAILED', 'HTML_SOLVER_TIMEOUT', 'HTML_SOLVER_UNAVAILABLE', 'HTML_SOLVER_INVALID_RESPONSE'].includes(error.code)) break;
       }
     }
     const pageOrder = options.page !== undefined ? requestedPages : [...recentWanted].reverse().concat(requestedPages.filter(page => !recentWanted.includes(page)));
@@ -225,7 +225,11 @@ export class ForumClient {
 
   async readPost(urlOrId: string) {
     const input = /^\d+$/.test(urlOrId) ? `${FORUM_HOME}showpost.php?p=${urlOrId}` : forumUrl(urlOrId);
-    const snapshot = await this.browser.read(input, true);
+    const target = new URL(input);
+    // The standalone showpost route can redirect guests to the directory.
+    // A post-addressed thread URL resolves its containing page; filter by ID below.
+    if (target.pathname === '/forum/showpost.php' && target.searchParams.has('p')) target.pathname = '/forum/showthread.php';
+    const snapshot = await this.browser.read(forumUrl(target.href), true);
     const parsed = parseThread(snapshot.html, snapshot.url);
     const postId = /^\d+$/.test(urlOrId) ? Number(urlOrId) : Number(new URL(urlOrId).searchParams.get('p') ?? new URL(urlOrId).hash.match(/post(\d+)/)?.[1]);
     const posts = postId ? parsed.posts.filter(post => post.id === postId) : parsed.posts;

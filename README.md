@@ -7,16 +7,17 @@ The repository name is `unknowcheats-mcp`.
 
 It reads the forum through a **persistent browser session**. By default it manages installed Chrome with a dedicated profile; you can explicitly attach an already running Chrome/Thorium profile instead. An optional **Camoufox** engine uses a separate Firefox profile and an isolated runtime. Managed Chromium stays open across MCP disconnections by default; Camoufox closes its browser process while retaining its persistent profile. When the site requires verification or sign-in, the tools report that state. Sign in in the selected browser when member-only functions need an account.
 
-The server provides no CAPTCHA solver, automatic verification click,
-clearance-token service, proxy rotation, or personal-browser cookie-import/export
-tool. Camoufox uses its upstream browser identity behavior when explicitly
-selected. Site access can still require verification or sign-in. A successful
-MCP handshake alone does not establish forum access.
+An optional **local FlareSolverr-compatible helper** supports unattended public
+HTML reads and automatic recovery when an ordinary browser read is challenged.
+It uses separate temporary guest browsers; it does not import personal cookies
+or grant account permissions. Stateful member search and downloads remain in
+the normal browser. Camoufox uses its upstream defaults. A successful MCP
+handshake alone does not establish forum access.
 
 ## Project status and documentation
 
-Documentation reviewed **2026-12-05**, for version **0.1.0**: **23 MCP tools**,
-**86 automated tests**, and CI on Windows/Linux with Node.js 22/24. The tested
+Documentation reviewed **2026-12-06**, for version **0.1.0**: **23 MCP tools**,
+**102 automated tests**, and CI on Windows/Linux with Node.js 22/24. The earlier tested
 local installation uses signed-in **Camoufox with `UC_HEADLESS=true`**; portable
 defaults remain visible Chromium for initial setup.
 
@@ -25,12 +26,13 @@ defaults remain visible Chromium for initial setup.
 | [Agent capabilities](docs/agent-capabilities.md) | Tool coverage, category/board hierarchy, evidence limits and future priorities |
 | [Architecture](docs/design.md) | Browser lifecycle, parsing, search continuation, caches and index |
 | [Browser trials](docs/browser-driver-trials.md) | Dated guest, signed-in and headless results, including rate-limit behavior |
+| [Unattended HTML](docs/unattended-html.md) | Local helper deployment, automatic recovery and guest/member boundaries |
 | [Source review](docs/mcp-source-review.md) | Third-party source analysis, pinned references and the guest-permission fix |
 | [Contributing](CONTRIBUTING.md) | Commit conventions, checks, documentation and handling of local session data |
 
 ## Install
 
-The default Chromium engine requires **Node.js 22+**, Git, and Google Chrome or Thorium. It does not download a browser or require Bun. The optional Camoufox runtime requires Node.js **22.15+** and a separate browser download.
+The default Chromium engine requires **Node.js 22+**, Git, and Google Chrome or Thorium. It does not download a browser or require Bun. The optional Camoufox runtime requires Node.js **22.15+** and a separate browser download. Solver-only reads use the local helper's bundled browser and do not require either engine or a personal profile.
 
 ```sh
 git clone https://github.com/Ximeeek/unknowcheats-mcp.git
@@ -75,6 +77,31 @@ UC_BROWSER_FETCH = "true"
 
 Restart the client's MCP connection after changing its configuration. Do not run two servers with the same `UC_DATA_DIR`; the profile has an exclusive owner lock. Separate clients can use separate data directories.
 
+## Unattended public HTML reads
+
+Reuse the local helper already deployed for `underc0de-mcp`, or start one with
+`docker compose -f compose.html-solver.yaml up -d`. On Windows without Docker,
+`powershell -NoProfile -File scripts/start-html-solver.ps1` installs the pinned,
+hash-verified official helper and reuses it when already ready.
+
+Set the MCP client's environment and restart its connection:
+
+```json
+{
+  "UC_TRANSPORT": "solver",
+  "UC_HTML_SOLVER_URL": "http://127.0.0.1:8191"
+}
+```
+
+Call `forum_catalog`, `list_subforums`, `browse_subforum` or `read_thread`
+directly; no `open_session` or `auth` is needed for these guest reads. The
+existing parsers and local evidence index remain in use. Sources report
+`solver_html` and unknown HTTP status. For browser-first recovery, set
+`UC_TRANSPORT=auto` with the same helper URL. `browser` keeps the normal browser
+path exclusively. Native/member search and downloads require that path;
+bounded board-title search works in solver mode. See the [MCP example](mcp.solver.example.json)
+and [full deployment and validation notes](docs/unattended-html.md).
+
 ## First session
 
 1. Call `session_status` or `diagnose`.
@@ -108,7 +135,7 @@ For ordinary reads, the server can issue a same-origin HTML request **inside the
 
 `open_session` without a URL keeps the current forum page. Pending verification/search metadata is stored locally, tied to that exact Chrome instance, so already returned search results can resume without a duplicate form POST after reconnecting. If verification discarded the POST and returned the empty form, the next call submits the requested query once; another returned form is reported as `SEARCH_FAILED`. The checkpoint contains no cookies or form tokens. A browser restart discards that binding while retaining Chrome's ordinary persistent cookies. Ephemeral challenge parameters are removed from citations and page identity.
 
-Use `close_session` to explicitly close managed Chrome. Its profile is retained, but browser-session cookies may expire. Set `UC_KEEP_BROWSER_ALIVE=false` to restore automatic managed Chrome shutdown on MCP disconnect. In attachment mode both actions only detach the MCP; your personal browser stays open. No periodic fake activity, CAPTCHA solver or automatic verification click is used.
+Use `close_session` to explicitly close managed Chrome. Its profile is retained, but browser-session cookies may expire. Set `UC_KEEP_BROWSER_ALIVE=false` to restore automatic managed Chrome shutdown on MCP disconnect. In attachment mode both actions only detach the MCP; your personal browser stays open. The normal browser session uses no periodic fake activity or automatic verification clicks; the separately configured public HTML helper has its own temporary browsers.
 
 ### Attach your existing Thorium session
 
@@ -282,6 +309,10 @@ Downloads are disabled by default. To enable explicit calls, set `UC_ENABLE_DOWN
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `UC_TRANSPORT` | `auto` | Normal browser, with configured solver recovery on challenges; `browser` disables recovery and `solver` uses the helper directly |
+| `UC_HTML_SOLVER_URL` | unset | Local HTTP loopback helper with an explicit port, e.g. `http://127.0.0.1:8191` |
+| `UC_HTML_SOLVER_TIMEOUT_MS` | `60000` | Helper solve deadline, plus a five-second client allowance |
+| `UC_MAX_HTML_RESPONSE_BYTES` | `4194304` | Maximum decoded UTF-8 HTML from the solver; JSON envelope is separately bounded |
 | `UC_DATA_DIR` | OS user app-data directory + `unknowcheats-mcp` | Dedicated profile, local index and managed downloads |
 | `UC_CHROME_PATH` | Standard Chrome locations | Override Chrome executable |
 | `UC_BROWSER_ENGINE` | `chromium` | `chromium` or explicitly installed `camoufox` |
@@ -336,7 +367,7 @@ npm test
 npm run build
 ```
 
-The current suite has **86 tests**. CI runs these checks and a package dry run
+The current suite has **102 tests**. CI runs these checks and a package dry run
 on Windows and Linux with Node.js 22 and 24. Tests use synthetic vBulletin
 fixtures and exercise access-state detection, directory hierarchy, saved-search
 continuation, page coverage, offline persistence, URL restrictions and actual
@@ -365,6 +396,13 @@ Dated live observations from **2026-12-05**:
 | Signed-in profile persistence | Native `Rob Run` search succeeded after closing Camoufox and starting a new stdio MCP process |
 | Signed-in headless directory | 8 category groups and 239 boards, including 126 inline child boards; 247 directory nodes total |
 | Signed-in headless search | Pages 1 and 2 each returned HTTP 200 and 20 matches; continuation honored a 60-second cooldown |
+
+**2026-12-06 unattended guest HTML:** the [real stdio acceptance](docs/solver-validation.json)
+passes **11 checks**, including 8 categories, 231 guest-visible boards, native
+listing/thread/post reads and bounded board-title search. Five helper requests
+completed without manual verification or starting the normal browser. Native
+member search remains an explicit browser-only operation. See
+[deployment and scope](docs/unattended-html.md).
 
 The [browser-trial record](docs/browser-driver-trials.md) preserves the earlier
 Chromium/Thorium challenge results and the separately authorized local account

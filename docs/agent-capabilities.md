@@ -2,11 +2,11 @@
 
 This assessment describes the independent, unofficial `unknowcheats-mcp`
 project. It is not an UnknownCheats product or a statement from its forum staff.
-The current server exposes 23 tools; the checked suite contains 86 tests. See
+The current server exposes 23 tools; the checked suite contains 102 tests. See
 the [README](../README.md#project-status-and-documentation) for setup and the
 documentation map.
 
-Assessment and bounded live observations: **2026-12-05**. The goal is to let an
+Assessment updated **2026-12-06**; earlier browser observations retain their original dates. The goal is to let an
 agent find the right place, obtain attributable evidence, assess freshness and
 continue work efficiently. Tool count alone does not establish those abilities.
 
@@ -65,7 +65,7 @@ turned into invented activity timestamps.
 | Assess an author's provenance | `user_profile`, join date, public reputation and post counts | Reputation is not a correctness guarantee; private messages/account data are outside this workflow |
 | Inspect assets | `attachment_info`, optional Chromium download with size/hash checks | Camoufox download backend and structured post image/attachment inventories are missing |
 | Reuse collected evidence | Persistent offline `search_index`, timestamps/age, board/thread filters, bounded indexing | Author/type/date/freshness filters would make the existing corpus easier to query |
-| Diagnose failures | Session/authentication states, `diagnose`, selector counts and cache/index health | Headless cannot finish an interactive login/verification by itself |
+| Diagnose failures | Session/authentication states, `diagnose`, selector counts and cache/index health; optional local helper for unattended public HTML | Member sign-in remains in the normal browser; guest solver reads do not grant membership |
 | Control cost and traffic | Serialized paced requests, caches, page/content budgets and rate-limit errors | Server limits still apply to result pagination; this is not a whole-site mirror |
 
 ## Changes implemented with this assessment
@@ -81,6 +81,22 @@ Headless is now a tested operating mode for the existing persistent Camoufox
 account. Diagnostics expose both the selected mode and the absence of an
 automatic visible fallback. A headless challenge reports how to recover the
 same profile through a one-time visible `auth` operation.
+
+## Unattended public-page access
+
+The optional local helper removes the manual verification dependency from the
+configured public HTML path. `UC_TRANSPORT=solver` reads guest pages directly;
+`auto` recovers browser challenges through the configured helper while preserving
+normal reads when they work. Native/member search, member search continuations
+under `auto`, and explicit downloads remain separate browser operations. Guest
+solver success never establishes membership or access to private material.
+
+Directory discovery, bounded listing/title scans, thread/post reads, inert code
+extraction and indexing keep their existing parsers and coverage limits. Sources
+identify `solver_html` and unknown HTTP status rather than inventing an observed
+200. [Deployment and acceptance](unattended-html.md) distinguish real live checks
+from synthetic regression coverage. Existing signed-in browser trials are not
+reclassified as broken or replaced by the guest tests.
 
 ## Highest-value later extensions
 
