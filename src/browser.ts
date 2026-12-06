@@ -383,7 +383,8 @@ export class BrowserSession {
     if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
     const url = forumUrl(input);
     const nativeSearchResult = new URL(url).pathname === '/forum/search.php' && new URL(url).searchParams.has('searchid');
-    if (this.config.transport === 'solver' || this.solverPreferred && !nativeSearchResult) return this.solver.get(url, { fresh });
+    if (nativeSearchResult && this.config.transport === 'solver') throw new ForumError('BROWSER_REQUIRED', 'Saved native search results require their normal browser session.');
+    if (!nativeSearchResult && (this.config.transport === 'solver' || this.solverPreferred)) return this.solver.get(url, { fresh });
     const cached = this.cache.get(url);
     if (!fresh && cached && cached.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...cached.snapshot, fromCache: true }; }
     return this.withPage(async page => {

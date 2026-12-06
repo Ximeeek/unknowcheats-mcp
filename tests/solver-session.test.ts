@@ -112,3 +112,10 @@ test('exact post reads canonicalize legacy guest redirects and never substitute 
   }
   await assert.rejects(client.readPost('99'), { code: 'POST_NOT_FOUND' });
 });
+
+test('F11 solver-only saved searches reject before issuing any helper request', async () => {
+  const settings = config({ UC_TRANSPORT: 'solver' }); let calls = 0;
+  const session = new BrowserSession(settings, { solver: new HtmlSolverClient(settings, async () => { calls++; return response(); }) });
+  try { await assert.rejects(session.read(HOME + 'search.php?searchid=123'), { code: 'BROWSER_REQUIRED' }); assert.equal(calls, 0); }
+  finally { await session.close(); }
+});
