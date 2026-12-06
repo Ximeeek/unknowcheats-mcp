@@ -1,0 +1,509 @@
+{
+  "kind": "compiled MCP dispatch with authored local fixtures; no upstream access",
+  "checkedAt": "2026-12-06T18:13:22.712Z",
+  "records": [
+    {
+      "test": "discovery",
+      "tools": 23
+    },
+    {
+      "name": "extract_code",
+      "args": {
+        "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+        "maxBlocks": 12,
+        "maxContentChars": 200
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":true,\"data\":{\"title\":\"\",\"url\":\"https://www.unknowncheats.me/forum/game/123-topic.html\",\"trust\":\"untrusted_forum_content\",\"blocks\":[{\"code\":\"sample0\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample1\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample2\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample3\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample4\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample5\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample6\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample7\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample8\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample9\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample10\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample11\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"}],\"blocksAvailable\":15,\"blockOffset\":0,\"nextBlockOffset\":12,\"truncated\":true,\"coverage\":{\"totalPages\":1,\"requestedPages\":[1],\"pagesFetched\":[{\"page\":1,\"url\":\"https://www.unknowncheats.me/forum/game/123-topic.html\",\"fetchedAt\":\"2026-12-06T18:13:22.645Z\",\"fromCache\":false,\"httpStatus\":200,\"trust\":\"untrusted_forum_content\",\"postsOnPage\":1}],\"errors\":[],\"missingPages\":[],\"recentPagesComplete\":true,\"requestedPagesComplete\":true,\"postsAvailableOnRequestedPages\":1,\"postsReturned\":1,\"postsReturnedByPage\":{\"1\":1},\"codeBlocksAvailableOnRequestedPages\":15,\"outputTruncated\":true},\"continuationNote\":\"Continue with nextBlockOffset and the same thread/page/post scope. Reads are separate snapshots; check fetchedAt and source URLs. If posts were omitted, request a specific page or increase maxPosts.\"}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": true,
+          "data": {
+            "title": "",
+            "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+            "trust": "untrusted_forum_content",
+            "blocks": [
+              {
+                "code": "sample0",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample1",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample2",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample3",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample4",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample5",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample6",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample7",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample8",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample9",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample10",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample11",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              }
+            ],
+            "blocksAvailable": 15,
+            "blockOffset": 0,
+            "nextBlockOffset": 12,
+            "truncated": true,
+            "coverage": {
+              "totalPages": 1,
+              "requestedPages": [
+                1
+              ],
+              "pagesFetched": [
+                {
+                  "page": 1,
+                  "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+                  "fetchedAt": "2026-12-06T18:13:22.645Z",
+                  "fromCache": false,
+                  "httpStatus": 200,
+                  "trust": "untrusted_forum_content",
+                  "postsOnPage": 1
+                }
+              ],
+              "errors": [],
+              "missingPages": [],
+              "recentPagesComplete": true,
+              "requestedPagesComplete": true,
+              "postsAvailableOnRequestedPages": 1,
+              "postsReturned": 1,
+              "postsReturnedByPage": {
+                "1": 1
+              },
+              "codeBlocksAvailableOnRequestedPages": 15,
+              "outputTruncated": true
+            },
+            "continuationNote": "Continue with nextBlockOffset and the same thread/page/post scope. Reads are separate snapshots; check fetchedAt and source URLs. If posts were omitted, request a specific page or increase maxPosts."
+          }
+        }
+      }
+    },
+    {
+      "name": "extract_code",
+      "args": {
+        "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+        "maxBlocks": 12,
+        "blockOffset": 12
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":true,\"data\":{\"title\":\"\",\"url\":\"https://www.unknowncheats.me/forum/game/123-topic.html\",\"trust\":\"untrusted_forum_content\",\"blocks\":[{\"code\":\"sample12\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample13\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"},{\"code\":\"sample14\",\"truncated\":false,\"postId\":1,\"author\":\"Unknown\",\"sourceUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\"}],\"blocksAvailable\":15,\"blockOffset\":12,\"truncated\":true,\"coverage\":{\"totalPages\":1,\"requestedPages\":[1],\"pagesFetched\":[{\"page\":1,\"url\":\"https://www.unknowncheats.me/forum/game/123-topic.html\",\"fetchedAt\":\"2026-12-06T18:13:22.653Z\",\"fromCache\":false,\"httpStatus\":200,\"trust\":\"untrusted_forum_content\",\"postsOnPage\":1}],\"errors\":[],\"missingPages\":[],\"recentPagesComplete\":true,\"requestedPagesComplete\":true,\"postsAvailableOnRequestedPages\":1,\"postsReturned\":1,\"postsReturnedByPage\":{\"1\":1},\"codeBlocksAvailableOnRequestedPages\":15,\"outputTruncated\":false},\"continuationNote\":\"Continue with nextBlockOffset and the same thread/page/post scope. Reads are separate snapshots; check fetchedAt and source URLs. If posts were omitted, request a specific page or increase maxPosts.\"}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": true,
+          "data": {
+            "title": "",
+            "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+            "trust": "untrusted_forum_content",
+            "blocks": [
+              {
+                "code": "sample12",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample13",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              },
+              {
+                "code": "sample14",
+                "truncated": false,
+                "postId": 1,
+                "author": "Unknown",
+                "sourceUrl": "https://www.unknowncheats.me/forum/game/123-topic.html#post1"
+              }
+            ],
+            "blocksAvailable": 15,
+            "blockOffset": 12,
+            "truncated": true,
+            "coverage": {
+              "totalPages": 1,
+              "requestedPages": [
+                1
+              ],
+              "pagesFetched": [
+                {
+                  "page": 1,
+                  "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+                  "fetchedAt": "2026-12-06T18:13:22.653Z",
+                  "fromCache": false,
+                  "httpStatus": 200,
+                  "trust": "untrusted_forum_content",
+                  "postsOnPage": 1
+                }
+              ],
+              "errors": [],
+              "missingPages": [],
+              "recentPagesComplete": true,
+              "requestedPagesComplete": true,
+              "postsAvailableOnRequestedPages": 1,
+              "postsReturned": 1,
+              "postsReturnedByPage": {
+                "1": 1
+              },
+              "codeBlocksAvailableOnRequestedPages": 15,
+              "outputTruncated": false
+            },
+            "continuationNote": "Continue with nextBlockOffset and the same thread/page/post scope. Reads are separate snapshots; check fetchedAt and source URLs. If posts were omitted, request a specific page or increase maxPosts."
+          }
+        }
+      }
+    },
+    {
+      "name": "read_thread",
+      "args": {
+        "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+        "maxContentChars": 200
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":true,\"data\":{\"id\":123,\"title\":\"\",\"url\":\"https://www.unknowncheats.me/forum/game/123-topic.html\",\"trust\":\"untrusted_forum_content\",\"postOrder\":\"latest_pages_first\",\"posts\":[{\"id\":1,\"url\":\"https://www.unknowncheats.me/forum/game/123-topic.html#post1\",\"author\":\"Unknown\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"codeBlocks\":[{\"code\":\"sample0\",\"truncated\":false},{\"code\":\"sample1\",\"truncated\":false},{\"code\":\"sample2\",\"truncated\":false},{\"code\":\"sample3\",\"truncated\":false},{\"code\":\"sample4\",\"truncated\":false},{\"code\":\"sample5\",\"truncated\":false},{\"code\":\"sample6\",\"truncated\":false},{\"code\":\"sample7\",\"truncated\":false},{\"code\":\"sample8\",\"truncated\":false},{\"code\":\"sample9\",\"truncated\":false},{\"code\":\"sample10\",\"truncated\":false},{\"code\":\"sample11\",\"truncated\":false}],\"quotes\":[],\"links\":[],\"page\":1,\"textTruncated\":true,\"omissions\":{\"codeBlocksAvailable\":15,\"codeBlocksReturned\":12,\"codeBlocksOmitted\":3,\"quotesAvailable\":0,\"quotesReturned\":0,\"quotesOmitted\":0,\"quoteLengths\":[],\"quotesShortened\":0,\"linksAvailable\":0,\"linksReturned\":0,\"linksOmitted\":0},\"contentTruncated\":true}],\"coverage\":{\"totalPages\":1,\"requestedPages\":[1],\"pagesFetched\":[{\"page\":1,\"url\":\"https://www.unknowncheats.me/forum/game/123-topic.html\",\"fetchedAt\":\"2026-12-06T18:13:22.655Z\",\"fromCache\":false,\"httpStatus\":200,\"trust\":\"untrusted_forum_content\",\"postsOnPage\":1}],\"errors\":[],\"missingPages\":[],\"recentPagesComplete\":true,\"requestedPagesComplete\":true,\"postsAvailableOnRequestedPages\":1,\"postsReturned\":1,\"postsReturnedByPage\":{\"1\":1},\"codeBlocksAvailableOnRequestedPages\":15,\"outputTruncated\":true},\"freshnessNote\":\"Forum posts are community reports. Reading the newest pages does not verify claims against a game build.\"}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": true,
+          "data": {
+            "id": 123,
+            "title": "",
+            "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+            "trust": "untrusted_forum_content",
+            "postOrder": "latest_pages_first",
+            "posts": [
+              {
+                "id": 1,
+                "url": "https://www.unknowncheats.me/forum/game/123-topic.html#post1",
+                "author": "Unknown",
+                "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "codeBlocks": [
+                  {
+                    "code": "sample0",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample1",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample2",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample3",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample4",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample5",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample6",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample7",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample8",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample9",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample10",
+                    "truncated": false
+                  },
+                  {
+                    "code": "sample11",
+                    "truncated": false
+                  }
+                ],
+                "quotes": [],
+                "links": [],
+                "page": 1,
+                "textTruncated": true,
+                "omissions": {
+                  "codeBlocksAvailable": 15,
+                  "codeBlocksReturned": 12,
+                  "codeBlocksOmitted": 3,
+                  "quotesAvailable": 0,
+                  "quotesReturned": 0,
+                  "quotesOmitted": 0,
+                  "quoteLengths": [],
+                  "quotesShortened": 0,
+                  "linksAvailable": 0,
+                  "linksReturned": 0,
+                  "linksOmitted": 0
+                },
+                "contentTruncated": true
+              }
+            ],
+            "coverage": {
+              "totalPages": 1,
+              "requestedPages": [
+                1
+              ],
+              "pagesFetched": [
+                {
+                  "page": 1,
+                  "url": "https://www.unknowncheats.me/forum/game/123-topic.html",
+                  "fetchedAt": "2026-12-06T18:13:22.655Z",
+                  "fromCache": false,
+                  "httpStatus": 200,
+                  "trust": "untrusted_forum_content",
+                  "postsOnPage": 1
+                }
+              ],
+              "errors": [],
+              "missingPages": [],
+              "recentPagesComplete": true,
+              "requestedPagesComplete": true,
+              "postsAvailableOnRequestedPages": 1,
+              "postsReturned": 1,
+              "postsReturnedByPage": {
+                "1": 1
+              },
+              "codeBlocksAvailableOnRequestedPages": 15,
+              "outputTruncated": true
+            },
+            "freshnessNote": "Forum posts are community reports. Reading the newest pages does not verify claims against a game build."
+          }
+        }
+      }
+    },
+    {
+      "name": "read_post",
+      "args": {
+        "post": "https://www.unknowncheats.me/forum/showthread.php?p=1#post2"
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":false,\"error\":{\"code\":\"INVALID_URL\",\"message\":\"Post query and fragment identify different posts.\",\"details\":{\"queryPost\":\"1\",\"anchorPost\":\"2\"}}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": false,
+          "error": {
+            "code": "INVALID_URL",
+            "message": "Post query and fragment identify different posts.",
+            "details": {
+              "queryPost": "1",
+              "anchorPost": "2"
+            }
+          }
+        },
+        "isError": true
+      }
+    },
+    {
+      "name": "user_profile",
+      "args": {
+        "user": "https://www.unknowncheats.me/forum/index.php"
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":false,\"error\":{\"code\":\"INVALID_URL\",\"message\":\"Expected a member profile URL or positive numeric user ID.\",\"details\":{}}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": false,
+          "error": {
+            "code": "INVALID_URL",
+            "message": "Expected a member profile URL or positive numeric user ID.",
+            "details": {}
+          }
+        },
+        "isError": true
+      }
+    },
+    {
+      "name": "read_thread",
+      "args": {
+        "url": "https://www.unknowncheats.me/forum/game/123-topic.html"
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":false,\"error\":{\"code\":\"SOURCE_MISMATCH\",\"message\":\"The returned page belongs to a different thread.\",\"details\":{\"requestedUrl\":\"https://www.unknowncheats.me/forum/game/123-topic.html\",\"resolvedUrl\":\"https://www.unknowncheats.me/forum/game/456-other.html\",\"requestedThreadId\":123,\"resolvedThreadId\":456,\"canonicalThreadId\":null}}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": false,
+          "error": {
+            "code": "SOURCE_MISMATCH",
+            "message": "The returned page belongs to a different thread.",
+            "details": {
+              "requestedUrl": "https://www.unknowncheats.me/forum/game/123-topic.html",
+              "resolvedUrl": "https://www.unknowncheats.me/forum/game/456-other.html",
+              "requestedThreadId": 123,
+              "resolvedThreadId": 456,
+              "canonicalThreadId": null
+            }
+          }
+        },
+        "isError": true
+      }
+    },
+    {
+      "name": "browse_subforum",
+      "args": {
+        "subforum": "game"
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":false,\"error\":{\"code\":\"PARSE_ERROR\",\"message\":\"The returned page is not a recognized board, child-board directory or explicit empty-thread listing.\",\"details\":{\"url\":\"https://www.unknowncheats.me/forum/game/\"}}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": false,
+          "error": {
+            "code": "PARSE_ERROR",
+            "message": "The returned page is not a recognized board, child-board directory or explicit empty-thread listing.",
+            "details": {
+              "url": "https://www.unknowncheats.me/forum/game/"
+            }
+          }
+        },
+        "isError": true
+      }
+    },
+    {
+      "name": "user_profile",
+      "args": {
+        "user": "9"
+      },
+      "verified": true,
+      "response": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"ok\":true,\"data\":{\"url\":\"https://www.unknowncheats.me/forum/members/9.html\",\"fetchedAt\":\"2026-12-06T18:13:22.660Z\",\"fromCache\":false,\"httpStatus\":200,\"trust\":\"untrusted_forum_content\",\"name\":\"Writer\",\"profileUrl\":\"https://www.unknowncheats.me/forum/members/9.html\",\"userId\":9,\"postCount\":12,\"fields\":{\"Posts\":\"12\"},\"warning\":\"Reputation is a community signal; it does not establish that a claim or file is correct.\"}}"
+          }
+        ],
+        "structuredContent": {
+          "ok": true,
+          "data": {
+            "url": "https://www.unknowncheats.me/forum/members/9.html",
+            "fetchedAt": "2026-12-06T18:13:22.660Z",
+            "fromCache": false,
+            "httpStatus": 200,
+            "trust": "untrusted_forum_content",
+            "name": "Writer",
+            "profileUrl": "https://www.unknowncheats.me/forum/members/9.html",
+            "userId": 9,
+            "postCount": 12,
+            "fields": {
+              "Posts": "12"
+            },
+            "warning": "Reputation is a community signal; it does not establish that a claim or file is correct."
+          }
+        }
+      }
+    },
+    {
+      "test": "compiled MCP cancellation reaches active browser operation",
+      "verified": true
+    }
+  ]
+}

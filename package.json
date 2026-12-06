@@ -29,7 +29,8 @@
     "test:live:catalog": "npm run build && tsx scripts/live-catalog.ts",
     "test:session": "npm run build && tsx scripts/session-smoke.ts",
     "start": "node dist/cli.js serve",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "test:audit": "npm run build && node scripts/audit-regressions.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",

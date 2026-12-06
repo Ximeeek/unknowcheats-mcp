@@ -119,3 +119,26 @@ Live reads are serialized and paced. Tools cap pages, threads, posts, code block
 Thread page URLs use vBulletin's thread ID when necessary. This avoids treating a numeric word in a title as a page suffix. Default output prioritizes the latest pages, and per-page returned post counts distinguish fetched coverage from returned content. Relative or timezone-free forum dates remain source labels rather than guessed ISO dates.
 
 The public forum can be tested without an account after normal verification. Native search and downloads may require a member session; code and offline fixtures cannot establish that the site will grant a particular account access. Live validation must state exactly which functions and pages succeeded. No claim of universal Cloudflare acceptance is made.
+
+
+## Browser operation admission and cancellation
+
+The browser has a physical queue capped at 32 queued-plus-active operations (configurable
+lower). Its absolute operation deadline starts at admission, including queue wait,
+startup, navigation, body extraction and checkpoint work. MCP cancellation is scoped
+through AsyncLocalStorage to the requesting operation. Queued cancellation removes the
+entry immediately. A cancelled or timed-out active operation remains quarantined until
+its underlying work actually drains; new work fails explicitly with
+`BROWSER_RECOVERY_REQUIRED`, avoiding overlapping writes to the shared browser page.
+The server does not close a personal tab to force a cancellation. Session shutdown
+allows a short drain grace, rejects remaining queue work, and closes only its managed
+runtime or detaches from an explicitly attached browser.
+
+Thread reads bind both resolved and canonical thread IDs before merge/indexing.
+Board reads require recognizable thread/child-board/explicit-empty markup and check
+resolved board coordinates. Renamed thread slugs retain their numeric identity;
+recognized canonical board aliases and selected native forum IDs can resolve legacy
+board redirects. Profile extraction requires explicit/native profile anchors. File
+metadata uses a recognizable description node or native File Name/Description/detail
+table, never an arbitrary Author sidebar row. Per-post omission metadata is separate
+from page-fetch completeness. All UTF-16 budgets preserve scalar boundaries.

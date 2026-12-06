@@ -1,0 +1,40 @@
+{
+  "checkedAt": "2026-12-06T18:10:01.579Z",
+  "kind": "live public metadata through an isolated managed browser profile; no member sign-in, attachment download or account changes",
+  "records": [
+    {
+      "check": "homepage profile rejected before network access",
+      "verified": true
+    },
+    {
+      "check": "actual public profile",
+      "url": "https://www.unknowncheats.me/forum/members/398315.html",
+      "fetchedAt": "2026-12-06T18:09:58.811Z",
+      "transport": "navigation",
+      "name": "DrWhat",
+      "userId": 398315,
+      "postCount": 2796,
+      "fieldNames": [
+        "Join Date",
+        "Total Posts"
+      ],
+      "verified": true
+    },
+    {
+      "check": "actual passive file description; no binary fetched",
+      "url": "https://www.unknowncheats.me/forum/downloads.php?do=file&id=60244",
+      "fetchedAt": "2026-12-06T18:10:01.279Z",
+      "transport": "browser_fetch",
+      "title": "Pavlov",
+      "fieldNames": [
+        "Author",
+        "Date Added",
+        "Forum thread URL",
+        "SHA256"
+      ],
+      "descriptionCharacters": 163,
+      "downloaded": false,
+      "verified": true
+    }
+  ]
+}

@@ -295,6 +295,8 @@ continue existing results. A rate-limit error still requires the stated pause.
 - `recentPagesComplete` and `requestedPagesComplete`;
 - `postsReturnedByPage`, `outputTruncated`, and `responseContentTruncated`.
 
+Each returned post exposes original/returned/omitted code, quote and link counts, including quote-length cuts; every omission contributes to `coverage.outputTruncated`. `extract_code` counts all code blocks in the returned post scope before its output cap. Continue with `nextBlockOffset` as `blockOffset`, retaining the same page/post options. Separate reads are not atomic snapshots.
+
 Reading a page and returning all its text are separate limits. Use `page`, `maxPosts`, or `maxContentChars` to focus a follow-up. `recentPagesComplete: null` means latest-page coverage was not requested. The total page count is the value observed during discovery; a forum thread can grow while a read is running.
 
 Every live source includes `fetchedAt`; cached sources and reused documents retain their fetch timestamp. `transport` distinguishes `navigation`, `existing_document` and `browser_fetch`. Real browser fetches revalidate HTTP cache entries. `fresh=true` skips the application cache and revalidates an ordinary current document; resuming a just-completed verification is the exception. Identical native searches can use the short-lived search-result cache. Forum date labels are preserved as displayed. ISO dates are supplied only when the page gives an unambiguous timestamp with timezone. **A community claim or a recent offset post is not verification against an installed game build.** Cite the source and dates, and disclose missed pages.
@@ -324,6 +326,8 @@ Downloads are disabled by default. To enable explicit calls, set `UC_ENABLE_DOWN
 | `UC_BROWSER_FETCH` | `true` | Try revalidated same-origin HTML reads inside the existing browser session before navigation |
 | `UC_CHALLENGE_WAIT_MS` | `15000` | Wait for normal verification before returning an actionable error |
 | `UC_NAVIGATION_TIMEOUT_MS` | `30000` | Per-navigation timeout |
+| `UC_BROWSER_OPERATION_TIMEOUT_MS` | `120000` | Complete browser operation deadline, including queue wait, startup, body and checkpoint (1000?300000 ms) |
+| `UC_MAX_PENDING_BROWSER_OPERATIONS` | `32` | Physical queued plus active browser work (1?32); excess returns `CLIENT_BUSY` |
 | `UC_BROWSER_START_TIMEOUT_MS` | `30000` | Wait for Chrome's fresh debugging endpoint |
 | `UC_REQUEST_INTERVAL_MS` | `2000` | Minimum pacing between live page requests; minimum 1000 |
 | `UC_CACHE_TTL_MS` | `300000` | In-memory HTML cache lifetime; zero disables reuse |
@@ -355,6 +359,11 @@ The index uses bounded atomic JSON snapshots, up to 5,000 documents, Unicode nor
 | `PARSE_ERROR` / `PAGE_MISMATCH` | Inspect `page_diagnostics`; the site markup/page may have changed |
 | `CORRUPT_INDEX` | Preserve the file for investigation or explicitly clear the index |
 | `DOWNLOADS_DISABLED` | Enable explicit downloads in configuration if you need them |
+| `SOURCE_MISMATCH` | Check requested/resolved source coordinates; unrelated content was rejected before attribution/indexing |
+| `CLIENT_BUSY` | Wait for accepted browser/helper work to finish; do not fan out more requests |
+| `BROWSER_TIMEOUT` | The entire admitted browser operation exceeded its configured deadline, including queue wait |
+| `REQUEST_CANCELLED` | The requesting MCP call was cancelled |
+| `BROWSER_RECOVERY_REQUIRED` | Interrupted active browser work is still draining; retry after it finishes |
 
 If a client is terminated forcefully, its browser process may survive. The next server reconnects to the configured dedicated or explicitly attached profile. Dead-process locks are recovered; live owners are never displaced.
 
@@ -367,7 +376,7 @@ npm test
 npm run build
 ```
 
-The current suite has **102 tests**. CI runs these checks and a package dry run
+The current suite has **120 tests**. CI runs these checks and a package dry run
 on Windows and Linux with Node.js 22 and 24. Tests use synthetic vBulletin
 fixtures and exercise access-state detection, directory hierarchy, saved-search
 continuation, page coverage, offline persistence, URL restrictions and actual
@@ -412,3 +421,10 @@ site admission are not established by these checks.
 
 MIT licensed. Project maintenance and support belong to this repository;
 UnknownCheats does not publish or support this MCP server.
+
+
+### Reliability repairs (6 December 2026)
+
+[Audit repair verification](docs/audit-repairs-2026-12-06.md) records the source-identity,
+metadata, omission, Unicode, transport and browser-budget fixes with separate local
+fixture and live public-read evidence. `npm run test:audit` checks compiled MCP dispatch.
