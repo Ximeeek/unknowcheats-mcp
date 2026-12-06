@@ -65,14 +65,20 @@ function fileIdentity(input: string): number {
   return Number(url.searchParams.get('id'));
 }
 
-function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean) {
+function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean, codeLimit = 12) {
+  const codeBlocks = includeCode ? post.codeBlocks.slice(0, codeLimit).map(block => ({ ...block, code: unicodeSlice(block.code, 0, maxChars), truncated: block.code.length > maxChars })) : [];
+  const quoteLengths = post.quotes.slice(0, 6).map(quote => ({ original: quote.length, returned: unicodeSlice(quote, 0, Math.min(2000, maxChars)).length }));
+  const omissions = {
+    codeBlocksAvailable: post.codeBlocks.length, codeBlocksReturned: codeBlocks.length, codeBlocksOmitted: post.codeBlocks.length - codeBlocks.length,
+    quotesAvailable: post.quotes.length, quotesReturned: quoteLengths.length, quotesOmitted: post.quotes.length - quoteLengths.length,
+    quoteLengths, quotesShortened: quoteLengths.filter(quote => quote.returned < quote.original).length,
+    linksAvailable: post.links.length, linksReturned: Math.min(30, post.links.length), linksOmitted: Math.max(0, post.links.length - 30),
+  };
   return {
-    ...post,
-    text: unicodeSlice(post.text, 0, maxChars),
-    textTruncated: post.text.length > maxChars,
-    codeBlocks: includeCode ? post.codeBlocks.slice(0, 12).map(block => ({ ...block, code: unicodeSlice(block.code, 0, maxChars), truncated: block.code.length > maxChars })) : [],
-    quotes: post.quotes.slice(0, 6).map(quote => unicodeSlice(quote, 0, Math.min(2000, maxChars))),
-    links: post.links.slice(0, 30).map(link => ({ ...link, url: publicUrl(link.url) })),
+    ...post, text: unicodeSlice(post.text, 0, maxChars), textTruncated: post.text.length > maxChars,
+    codeBlocks, quotes: post.quotes.slice(0, 6).map(quote => unicodeSlice(quote, 0, Math.min(2000, maxChars))),
+    links: post.links.slice(0, 30).map(link => ({ ...link, url: publicUrl(link.url) })), omissions,
+    contentTruncated: post.text.length > maxChars || codeBlocks.some(block => block.truncated) || omissions.codeBlocksOmitted > 0 || omissions.quotesOmitted > 0 || omissions.quotesShortened > 0 || omissions.linksOmitted > 0,
   };
 }
 
@@ -201,7 +207,7 @@ export class ForumClient {
     return { ...(options.query !== undefined ? { query: options.query } : {}), ...(options.url ? { url: options.url } : {}), method: options.method, trust: 'untrusted_forum_content', results: unique.slice(0, options.limit ?? 50), matchesOnFetchedPages: unique.length, coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length }, warning: 'The forum determines search matching. Read the source threads before treating hits as evidence.' };
   }
 
-  async readThread(options: ThreadOptions) {
+  async readThread(options: ThreadOptions, codeLimit = 12) {
     const url = forumUrl(options.url);
     const fresh = options.fresh ?? true;
     const first = await this.browser.read(url, fresh);
@@ -236,7 +242,7 @@ export class ForumClient {
     const allPosts = [...new Map(pageOrder.flatMap(page => (parsedPages.get(page)?.parsed.posts ?? []).map(post => ({ ...post, page }))).map(post => [post.id ?? post.url, post])).values()];
     const maxPosts = options.maxPosts ?? 60;
     const budget = options.maxContentChars ?? 5000;
-    const posts = allPosts.slice(0, maxPosts).map(post => ({ ...truncatePost(post, budget, options.includeCode ?? true), page: post.page }));
+    const posts = allPosts.slice(0, maxPosts).map(post => ({ ...truncatePost(post, budget, options.includeCode ?? true, codeLimit), page: post.page }));
     const pagesFetched = [...parsedPages.entries()].sort(([a], [b]) => a - b).map(([page, data]) => ({ page, ...source(data.snapshot), postsOnPage: data.parsed.posts.length }));
     const coverage = {
       totalPages: total, requestedPages, pagesFetched, errors,
@@ -245,7 +251,8 @@ export class ForumClient {
       requestedPagesComplete: requestedPages.every(page => parsedPages.has(page)),
       postsAvailableOnRequestedPages: allPosts.length, postsReturned: posts.length,
       postsReturnedByPage: Object.fromEntries(requestedPages.map(page => [page, posts.filter(post => post.page === page).length])),
-      outputTruncated: allPosts.length > maxPosts || posts.some(post => post.textTruncated || post.codeBlocks.some(block => block.truncated)),
+      codeBlocksAvailableOnRequestedPages: allPosts.reduce((sum, post) => sum + post.codeBlocks.length, 0),
+      outputTruncated: allPosts.length > maxPosts || posts.some(post => post.contentTruncated),
     };
     let indexWarning: string | undefined;
     try {
@@ -276,10 +283,17 @@ export class ForumClient {
     return { ...source(snapshot), title: parsed.title, posts: posts.slice(0, 3).map(post => truncatePost(post, 10_000, true)) };
   }
 
-  async extractCode(options: ThreadOptions & { maxBlocks?: number }) {
-    const thread = await this.readThread({ ...options, includeCode: true });
+  async extractCode(options: ThreadOptions & { maxBlocks?: number; blockOffset?: number }) {
+    const thread = await this.readThread({ ...options, includeCode: true }, Number.POSITIVE_INFINITY);
     const blocks = thread.posts.flatMap(post => post.codeBlocks.map(block => ({ ...block, postId: post.id, author: post.author, sourceUrl: post.url, dateLabel: post.dateLabel, createdAt: post.createdAt })));
-    return { title: thread.title, url: thread.url, trust: 'untrusted_forum_content', blocks: blocks.slice(0, options.maxBlocks ?? 30), blocksAvailable: blocks.length, truncated: blocks.length > (options.maxBlocks ?? 30), coverage: thread.coverage };
+    const offset = options.blockOffset ?? 0;
+    const selected = blocks.slice(offset, offset + (options.maxBlocks ?? 30));
+    const nextBlockOffset = offset + selected.length < blocks.length ? offset + selected.length : undefined;
+    return { title: thread.title, url: thread.url, trust: 'untrusted_forum_content', blocks: selected, blocksAvailable: blocks.length, blockOffset: offset,
+      ...(nextBlockOffset !== undefined ? { nextBlockOffset } : {}),
+      truncated: offset > 0 || nextBlockOffset !== undefined || selected.some(block => block.truncated) || thread.coverage.postsAvailableOnRequestedPages > thread.coverage.postsReturned,
+      coverage: thread.coverage, continuationNote: 'Continue with nextBlockOffset and the same thread/page/post scope. Reads are separate snapshots; check fetchedAt and source URLs. If posts were omitted, request a specific page or increase maxPosts.' };
+
   }
 
   async userProfile(input: string) {
