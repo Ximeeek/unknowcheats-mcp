@@ -1,3 +1,5 @@
+import { OperationQueue } from './operation-queue.js';
+import { requestSignal } from './request-context.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdir, readFile, writeFile, unlink, chmod, rename, lstat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -55,7 +57,7 @@ export class BrowserSession {
   private child?: ChildProcess;
   private ownsLock = false;
   private closing = false;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly operations: OperationQueue;
   private lastRequestAt = 0;
   private retryAfter = 0;
   private cache = new Map<string, CacheEntry>();
@@ -78,6 +80,7 @@ export class BrowserSession {
 
   constructor(readonly config: Config, dependencies: { solver?: HtmlSolverClient } = {}) {
     this.solver = dependencies.solver ?? new HtmlSolverClient(config);
+    this.operations = new OperationQueue(config.maxPendingBrowserOperations ?? 32, config.browserOperationTimeoutMs ?? 120_000);
   }
 
   private async lock(): Promise<void> {
@@ -196,16 +199,19 @@ export class BrowserSession {
     }
   }
 
-  /** All operations share one navigation queue; a rejected task cannot poison it. */
-  withPage<T>(task: (page: Page) => Promise<T>, recover?: (error: unknown) => Promise<T>): Promise<T> {
+  /** A bounded serialized queue includes waiting/start/navigation/body/checkpoint in its deadline. */
+  withPage<T>(task: (page: Page) => Promise<T>, recover?: (error: unknown) => Promise<T>, signal = requestSignal.getStore()): Promise<T> {
     if (this.closing) return Promise.reject(new ForumError('SESSION_CLOSED', 'The browser session is shutting down.'));
     if (this.config.transport === 'solver') return Promise.reject(new ForumError('BROWSER_REQUIRED', 'This operation requires the normal browser session. Use UC_TRANSPORT=browser or auto for member search, sign-in and managed downloads; solver mode supports public reads and bounded board-title search.'));
-    const next = this.queue.then(async () => {
-      try { return await task(await this.start()); }
-      catch (error) { if (recover) return await recover(error); throw error; }
-      finally { await this.saveCheckpoint(); }
-    });
-    this.queue = next.catch(() => {});
+    const next = this.operations.run(async operationSignal => {
+      const check = () => { if (operationSignal.aborted) throw new ForumError('REQUEST_CANCELLED', 'The browser operation was cancelled.'); };
+      try {
+        check(); const page = await this.start(); check();
+        const value = await requestSignal.run(operationSignal, () => task(page)); check();
+        return value;
+      } catch (error) { check(); if (recover) return await recover(error); throw error; }
+      finally { if (!operationSignal.aborted) await this.saveCheckpoint(); }
+    }, signal);
     return next;
   }
 
@@ -393,6 +399,7 @@ export class BrowserSession {
       const existing = this.cache.get(url);
       if (!fresh && existing && existing.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...existing.snapshot, fromCache: true }; }
       const snapshot = await this.document(page, url, fresh);
+      requestSignal.getStore()?.throwIfAborted();
       this.cache.set(url, { snapshot, expiresAt: Date.now() + this.config.cacheTtlMs });
       while (this.cache.size > this.config.maxCachePages) this.cache.delete(this.cache.keys().next().value!);
       return snapshot;
@@ -522,10 +529,11 @@ export class BrowserSession {
 
   async status(): Promise<SessionStatus> {
     // Do not start Chrome solely to inspect status.
-    return this.queue.then(async () => ({ ...(this.page && !this.page.isClosed() ? await this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless, keepBrowserAlive: this.config.keepBrowserAlive, browserEngine: this.config.browserEngine }), transport: this.config.transport, htmlSolver: { ...this.solver.status(), fallbackTriggered: this.solverPreferred } }));
+    const inspect = async () => ({ ...(this.page && !this.page.isClosed() ? await this.statusInPage(this.page) : { state: 'not_started' as const, authenticated: false, headless: this.config.headless, keepBrowserAlive: this.config.keepBrowserAlive, browserEngine: this.config.browserEngine }), transport: this.config.transport, htmlSolver: { ...this.solver.status(), fallbackTriggered: this.solverPreferred } });
+    return this.page && !this.page.isClosed() ? this.operations.run(inspect, requestSignal.getStore()) : inspect();
   }
 
-  cacheStats() { return { pages: this.cache.size, searchResults: this.searchCache.size, ttlMs: this.config.cacheTtlMs, requests: { ...this.metrics }, htmlSolver: this.solver.status() }; }
+  cacheStats() { return { browserQueue: this.operations.status(), pages: this.cache.size, searchResults: this.searchCache.size, ttlMs: this.config.cacheTtlMs, requests: { ...this.metrics }, htmlSolver: this.solver.status() }; }
   clearCache(): { removed: number } { const removed = this.cache.size + this.searchCache.size + this.solver.clearCache(); this.cache.clear(); this.searchCache.clear(); return { removed }; }
 
   async download(input: string, expectedSha256?: string) {
@@ -553,7 +561,7 @@ export class BrowserSession {
 
   private async disconnect(closeBrowser: boolean): Promise<void> {
     const browser = this.browser;
-    await this.saveCheckpoint();
+    if (!this.operations.status().quarantined) await this.saveCheckpoint();
     this.removeListeners();
     if (this.config.browserEngine === 'camoufox') {
       await this.context?.close().catch(() => {});
@@ -585,21 +593,23 @@ export class BrowserSession {
   /** Explicit user action: close only this dedicated Chrome; retain the profile. */
   async closeSession(): Promise<{ closed: boolean; detached: boolean; profileRetained: true }> {
     if (this.config.transport === 'solver') { this.solver.clearCache(); return { closed: false, detached: false, profileRetained: true }; }
-    const task = this.queue.then(async () => {
+    const task = this.operations.run(async () => {
       if (!this.ownsLock) await this.lock();
       if (this.config.browserEngine !== 'camoufox' && !this.browser?.isConnected()) this.browser = await this.connectFromPortFile(this.config.attachProfileDir ?? path.join(this.config.dataDir, 'chrome-profile'));
       const connected = !!this.browser?.isConnected();
       const closed = connected && !this.config.attachProfileDir;
       await this.disconnect(true);
       return { closed, detached: connected, profileRetained: true as const };
-    });
-    this.queue = task.catch(() => {});
+    }, requestSignal.getStore());
     return task;
   }
 
   async close(): Promise<void> {
     this.closing = true;
-    await this.queue.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.operations.idle(), new Promise<void>(resolve => { timer = setTimeout(resolve, 1000); })]);
+    if (timer) clearTimeout(timer);
+    this.operations.close();
     await this.solver.close();
     await this.disconnect(!this.config.keepBrowserAlive);
   }

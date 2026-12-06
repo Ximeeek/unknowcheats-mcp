@@ -18,6 +18,8 @@ export interface Config {
   browserFetch: boolean;
   attachProfileDir?: string;
   navigationTimeoutMs: number;
+  browserOperationTimeoutMs?: number;
+  maxPendingBrowserOperations?: number;
   challengeWaitMs: number;
   requestIntervalMs: number;
   cacheTtlMs: number;
@@ -72,6 +74,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     browserFetch: boolean(env, 'UC_BROWSER_FETCH', true),
     attachProfileDir: env.UC_ATTACH_PROFILE_DIR ? path.resolve(env.UC_ATTACH_PROFILE_DIR) : undefined,
     navigationTimeoutMs: integer(env, 'UC_NAVIGATION_TIMEOUT_MS', 30_000, 1000, 120_000),
+    browserOperationTimeoutMs: integer(env, 'UC_BROWSER_OPERATION_TIMEOUT_MS', 120_000, 1000, 300_000),
+    maxPendingBrowserOperations: integer(env, 'UC_MAX_PENDING_BROWSER_OPERATIONS', 32, 1, 32),
     challengeWaitMs: integer(env, 'UC_CHALLENGE_WAIT_MS', 15_000, 0, 120_000),
     requestIntervalMs: integer(env, 'UC_REQUEST_INTERVAL_MS', 2000, 1000, 60_000),
     cacheTtlMs: integer(env, 'UC_CACHE_TTL_MS', 300_000, 0, 3_600_000),
