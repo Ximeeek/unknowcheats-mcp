@@ -1,3 +1,4 @@
+import { unicodeSlice } from './unicode.js';
 import { load } from 'cheerio';
 import type { BrowserSession, PageSnapshot } from './browser.js';
 import { ForumError, errorResult } from './errors.js';
@@ -36,10 +37,10 @@ function savedSearchUrl(input: string, expectedId?: string): string {
 function truncatePost(post: ForumPost, maxChars: number, includeCode: boolean) {
   return {
     ...post,
-    text: post.text.slice(0, maxChars),
+    text: unicodeSlice(post.text, 0, maxChars),
     textTruncated: post.text.length > maxChars,
-    codeBlocks: includeCode ? post.codeBlocks.slice(0, 12).map(block => ({ ...block, code: block.code.slice(0, maxChars), truncated: block.code.length > maxChars })) : [],
-    quotes: post.quotes.slice(0, 6).map(quote => quote.slice(0, Math.min(2000, maxChars))),
+    codeBlocks: includeCode ? post.codeBlocks.slice(0, 12).map(block => ({ ...block, code: unicodeSlice(block.code, 0, maxChars), truncated: block.code.length > maxChars })) : [],
+    quotes: post.quotes.slice(0, 6).map(quote => unicodeSlice(quote, 0, Math.min(2000, maxChars))),
     links: post.links.slice(0, 30).map(link => ({ ...link, url: publicUrl(link.url) })),
   };
 }
@@ -214,7 +215,7 @@ export class ForumClient {
       const docs: IndexDocument[] = [];
       for (const { snapshot, parsed } of parsedPages.values()) for (const post of parsed.posts) docs.push({
         id: `post:${post.id ?? post.url}`, kind: 'post', url: post.url, title: parsed.title,
-        text: post.text.slice(0, 20_000), author: post.author,
+        text: unicodeSlice(post.text, 0, 20_000), author: post.author,
         threadId: initial.id ? String(initial.id) : first.url,
         subforum: new URL(first.url).pathname.split('/')[2], publishedAt: post.createdAt, fetchedAt: snapshot.fetchedAt,
       });
@@ -252,7 +253,7 @@ export class ForumClient {
   async attachmentInfo(input: string) {
     const snapshot = await this.browser.read(forumUrl(input));
     const parsed = parseDownload(snapshot.html, snapshot.url);
-    return { ...source(snapshot), ...parsed, description: parsed.description.slice(0, 10_000), downloaded: false };
+    return { ...source(snapshot), ...parsed, description: unicodeSlice(parsed.description, 0, 10_000), downloaded: false };
   }
 
   async indexSubforum(options: { subforum: string; maxPages?: number; maxThreads?: number }) {

@@ -1,3 +1,4 @@
+import { unicodeSlice } from './unicode.js';
 import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -37,8 +38,9 @@ export function boundOutput(input: unknown, budget = 100_000): { data: unknown; 
   function walk(value: unknown, key = ''): unknown {
     if (typeof value === 'string' && contentKeys.has(key)) {
       const length = Math.max(0, Math.min(remaining, value.length));
-      remaining -= length;
-      if (length < value.length) { truncated = true; return `${value.slice(0, length)}\n[content truncated by response budget]`; }
+      const content = unicodeSlice(value, 0, length);
+      remaining -= content.length;
+      if (length < value.length) { truncated = true; return `${content}\n[content truncated by response budget]`; }
       return value;
     }
     if (Array.isArray(value)) return value.map(item => walk(item, key));

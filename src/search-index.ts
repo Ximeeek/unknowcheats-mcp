@@ -1,3 +1,4 @@
+import { unicodeSlice } from './unicode.js';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -131,7 +132,7 @@ function cleanDocument(input: unknown, maxTextChars: number): { document: IndexD
     id: requiredString(item.id, 'id', 512),
     url,
     title: requiredString(item.title, 'title', 1024, true),
-    text: item.text.slice(0, maxTextChars),
+    text: unicodeSlice(item.text, 0, maxTextChars),
     kind: item.kind,
     fetchedAt: timestamp(item.fetchedAt, 'fetchedAt'),
   };
@@ -155,7 +156,7 @@ function excerpt(text: string, terms: string[], maxChars = 340): string {
   const first = positions.length ? Math.min(...positions) : 0;
   const start = Math.max(0, Math.min(first - 80, compact.length - maxChars));
   const end = Math.min(compact.length, start + maxChars);
-  return `${start ? '…' : ''}${compact.slice(start, end)}${end < compact.length ? '…' : ''}`;
+  return `${start ? '…' : ''}${unicodeSlice(compact, start, end)}${end < compact.length ? '…' : ''}`;
 }
 
 /** Local, bounded, read/search cache. This class never performs a network request. */
