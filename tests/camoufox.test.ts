@@ -58,3 +58,20 @@ test('unsupported Camoufox downloads fail explicitly before opening a browser', 
   await assert.rejects(session.download('https://www.unknowncheats.me/forum/attachment.php?attachmentid=1'), { code: 'DOWNLOAD_BACKEND_UNAVAILABLE' });
   assert.equal((await session.status()).state, 'not_started');
 });
+
+test('F14 shutdown racing delayed Camoufox startup closes the late managed context', async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'uc-camoufox-close-race-'));
+  const runtimeDirectory = path.join(directory, 'runtime'); const moduleDirectory = path.join(runtimeDirectory, 'node_modules', 'camoufox');
+  await mkdir(moduleDirectory, { recursive: true });
+  await writeFile(path.join(moduleDirectory, 'package.json'), JSON.stringify({ type: 'module', main: 'index.js' }));
+  await writeFile(path.join(moduleDirectory, 'index.js'), `export const state = { closes: 0, release: undefined, started: undefined }; state.entered = new Promise(r => { state.started = r; }); export async function Camoufox() { state.started(); await new Promise(r => { state.release = r; }); return { pages: () => [], close: async () => { state.closes++; } }; }`);
+  const executable = path.join(directory, 'fixture.exe'); await writeFile(executable, 'fixture');
+  const session = new BrowserSession(loadConfig({ UC_BROWSER_ENGINE: 'camoufox', UC_DATA_DIR: directory, UC_CAMOUFOX_RUNTIME_DIR: runtimeDirectory, UC_CAMOUFOX_EXECUTABLE: executable }));
+  const runtime = await import(pathToFileURL(path.join(moduleDirectory, 'index.js')).href);
+  try {
+    const opening = session.openSession().catch(error => error.code); await runtime.state.entered;
+    await session.close(); assert.equal(await opening, 'SESSION_CLOSED'); runtime.state.release();
+    await (session as unknown as { operations: { idle(): Promise<void> } }).operations.idle();
+    assert.equal(runtime.state.closes, 1); await assert.rejects(stat(path.join(directory, 'session.lock')), { code: 'ENOENT' });
+  } finally { runtime.state.release?.(); await session.close(); await rm(directory, { recursive: true, force: true }); }
+});

@@ -126,7 +126,9 @@ export class BrowserSession {
     this.lastCloudflareChallenge = false;
     try {
       if (this.config.browserEngine === 'camoufox') {
-        this.context = await launchCamoufox(this.config);
+        const launched = await launchCamoufox(this.config);
+        if (this.closing) { await launched.close().catch(() => {}); throw new ForumError('SESSION_CLOSED', 'The browser session closed during startup.'); }
+        this.context = launched;
         this.browser = this.context.browser() ?? undefined;
         this.reusedBrowser = false;
       } else {
