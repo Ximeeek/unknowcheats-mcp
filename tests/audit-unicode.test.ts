@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 const wellFormed = (s: string) => !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(s);
 test('F10 every slice boundary and response budget preserves Unicode scalars', () => {
-  const value = 'a'.repeat(199) + '??' + 'b'.repeat(150) + '??tail';
+  const value = 'a'.repeat(199) + '\uD83D\uDE42' + 'b'.repeat(150) + '\uD83D\uDE42tail';
+  assert.equal(value.codePointAt(199), 0x1f642);
   for (let end = 0; end <= value.length; end++) for (const start of [0, 199, 200, 201, 350]) {
     const output = unicodeSlice(value, start, end);
     assert.ok(wellFormed(output));
@@ -24,7 +25,7 @@ test('F10 local index text and excerpts preserve Unicode at both boundaries', as
   const dir = await mkdtemp(path.join(tmpdir(), 'uc-unicode-'));
   try {
     const index = new LocalSearchIndex(path.join(dir, 'index.json'), { maxTextChars: 200 });
-    const saved = await index.upsert([{ id: 'p1', kind: 'post', title: 'Unicode', url: 'https://example.com', text: 'a'.repeat(199) + '??tail', fetchedAt: new Date().toISOString() }]);
+    const saved = await index.upsert([{ id: 'p1', kind: 'post', title: 'Unicode', url: 'https://example.com', text: 'a'.repeat(199) + '\uD83D\uDE42tail', fetchedAt: new Date().toISOString() }]);
     assert.equal(saved.truncated, 1);
     const result = await index.search('aaa');
     assert.ok(wellFormed(result.results[0]!.excerpt));

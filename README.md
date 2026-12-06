@@ -326,8 +326,8 @@ Downloads are disabled by default. To enable explicit calls, set `UC_ENABLE_DOWN
 | `UC_BROWSER_FETCH` | `true` | Try revalidated same-origin HTML reads inside the existing browser session before navigation |
 | `UC_CHALLENGE_WAIT_MS` | `15000` | Wait for normal verification before returning an actionable error |
 | `UC_NAVIGATION_TIMEOUT_MS` | `30000` | Per-navigation timeout |
-| `UC_BROWSER_OPERATION_TIMEOUT_MS` | `120000` | Complete browser operation deadline, including queue wait, startup, body and checkpoint (1000?300000 ms) |
-| `UC_MAX_PENDING_BROWSER_OPERATIONS` | `32` | Physical queued plus active browser work (1?32); excess returns `CLIENT_BUSY` |
+| `UC_BROWSER_OPERATION_TIMEOUT_MS` | `120000` | Complete browser operation deadline, including queue wait, startup, body and checkpoint (1000-300000 ms) |
+| `UC_MAX_PENDING_BROWSER_OPERATIONS` | `32` | Physical queued plus active browser work (1-32); excess returns `CLIENT_BUSY` |
 | `UC_BROWSER_START_TIMEOUT_MS` | `30000` | Wait for Chrome's fresh debugging endpoint |
 | `UC_REQUEST_INTERVAL_MS` | `2000` | Minimum pacing between live page requests; minimum 1000 |
 | `UC_CACHE_TTL_MS` | `300000` | In-memory HTML cache lifetime; zero disables reuse |

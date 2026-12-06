@@ -1,7 +1,7 @@
-# UnknownCheats audit repairs ? 6 December 2026
+# UnknownCheats audit repairs - 6 December 2026
 
 This implements every UnknownCheats portion of the second research-reliability audit
-(F06?F12 and the browser side of F14). The original audit and its original ledgers
+(F06-F12 and the browser side of F14). The original audit and its original ledgers
 remain unchanged. These are wrapper reliability repairs, not certification of every
 future response or authenticated/admitted browser state.
 
