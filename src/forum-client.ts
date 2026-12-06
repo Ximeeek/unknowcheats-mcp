@@ -4,7 +4,7 @@ import type { BrowserSession, PageSnapshot } from './browser.js';
 import { ForumError, errorResult } from './errors.js';
 import { parseForumIndex, parseSubforum, parseThread, parseSearch, parseUser, parseDownload, type ForumPost } from './forum-parser.js';
 import { LocalSearchIndex, type IndexDocument } from './search-index.js';
-import { FORUM_HOME, forumUrl, pageUrl, publicUrl, subforumUrl } from './urls.js';
+import { FORUM_HOME, forumUrl, pageUrl, publicUrl, subforumUrl, postCoordinate, threadIdentity } from './urls.js';
 import { catalogUrl, parseForumCatalog } from './forum-catalog.js';
 
 type Reader = Pick<BrowserSession, 'read' | 'search'>;
@@ -226,13 +226,13 @@ export class ForumClient {
 
   async readPost(urlOrId: string) {
     const input = /^\d+$/.test(urlOrId) ? `${FORUM_HOME}showpost.php?p=${urlOrId}` : forumUrl(urlOrId);
+    const postId = postCoordinate(/^\d+$/.test(urlOrId) ? input : new URL(urlOrId, FORUM_HOME));
     const target = new URL(input);
     // The standalone showpost route can redirect guests to the directory.
     // A post-addressed thread URL resolves its containing page; filter by ID below.
     if (target.pathname === '/forum/showpost.php' && target.searchParams.has('p')) target.pathname = '/forum/showthread.php';
     const snapshot = await this.browser.read(forumUrl(target.href), true);
     const parsed = parseThread(snapshot.html, snapshot.url);
-    const postId = /^\d+$/.test(urlOrId) ? Number(urlOrId) : Number(new URL(urlOrId).searchParams.get('p') ?? new URL(urlOrId).hash.match(/post(\d+)/)?.[1]);
     const posts = postId ? parsed.posts.filter(post => post.id === postId) : parsed.posts;
     if (!posts.length) throw new ForumError('POST_NOT_FOUND', 'No matching post was returned by this page.');
     return { ...source(snapshot), title: parsed.title, posts: posts.slice(0, 3).map(post => truncatePost(post, 10_000, true)) };

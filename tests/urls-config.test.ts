@@ -60,3 +60,8 @@ test('response budget trims content while preserving source URLs and page covera
   assert.equal(data.coverage.recentPagesComplete, false);
   assert.equal(output.contentTruncated, true);
 });
+
+test('F12 duplicate, invalid and contradictory coordinates reject before normalization', () => {
+  for (const suffix of ['showthread.php?p=2#post3', 'showthread.php?p=2&p=2', 'showthread.php?t=1&T=2', 'showthread.php?p=0', 'showthread.php?p=bogus', 'game/123-topic.html#postbogus', 'game/123-topic.html?t=456']) assert.throws(() => forumUrl('https://www.unknowncheats.me/forum/' + suffix), { code: 'INVALID_URL' });
+  assert.equal(forumUrl('https://www.unknowncheats.me/forum/showthread.php?p=2#post2'), 'https://www.unknowncheats.me/forum/showthread.php?p=2');
+});

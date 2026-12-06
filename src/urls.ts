@@ -21,11 +21,21 @@ export function forumUrl(input: string, base = FORUM_HOME): string {
   const script = pathname.split('/').at(-1)!.toLowerCase();
   if (script.endsWith('.php') && (!readScripts.has(script) || pathname !== `/forum/${script}`)) throw new ForumError('INVALID_URL', 'This PHP endpoint is not in the public read allowlist.');
   if (!script.endsWith('.php') && !/^\/forum\/(?:[a-z0-9_-]+\/(?:index\d*\.html)?|[a-z0-9_-]+\/\d+[^/]*\.html)?$/i.test(pathname)) throw new ForumError('INVALID_URL', 'This is not a supported forum page.');
+  const identityKeys = new Set(['f', 't', 'p', 'u', 'id', 'attachmentid', 'searchid', 'searchthreadid']);
+  const seenKeys = new Set<string>();
   for (const [key, value] of url.searchParams) {
+    const lower = key.toLowerCase();
+    if (seenKeys.has(lower)) throw new ForumError('INVALID_URL', 'Duplicate query coordinates are not accepted.', { parameter: lower });
+    seenKeys.add(lower);
+    if (identityKeys.has(lower) && (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)))) throw new ForumError('INVALID_URL', 'Identity coordinates must be positive safe integers.', { parameter: lower });
+    if (key !== lower) throw new ForumError('INVALID_URL', 'Query parameter names must use their canonical lowercase spelling.');
     if (!readParameters.has(key.toLowerCase()) || key.toLowerCase() === 'do' && !readActions.has(value.toLowerCase()) || key.toLowerCase() === 'goto' && !['lastpost', 'newpost', 'nextoldest', 'nextnewest'].includes(value.toLowerCase())) {
       throw new ForumError('INVALID_URL', 'This query is outside the forum read allowlist. Session credentials and write actions are not accepted.');
     }
   }
+  const pathThread = pathname.match(/\/(\d+)-[^/]+\.html$/i)?.[1];
+  if (pathThread && !pathname.includes('/members/') && url.searchParams.has('t') && pathThread !== url.searchParams.get('t')) throw new ForumError('INVALID_URL', 'Thread coordinates disagree.');
+  postCoordinate(url);
   url.hostname = 'www.unknowncheats.me';
   url.hash = '';
   return url.href;
@@ -66,4 +76,26 @@ export function publicUrl(input: string): string {
     if (/token|password|cookie|session|^s$|^sid$|^__cf_|^cf_chl_|^logouthash$|^csrf/i.test(key)) url.searchParams.delete(key);
   }
   return url.href;
+}
+
+/** Validate explicit post selectors before URL normalization removes fragments. */
+export function postCoordinate(input: URL | string): number | undefined {
+  const url = input instanceof URL ? input : new URL(input, FORUM_HOME);
+  const query = url.searchParams.get('p');
+  let anchor: string | undefined;
+  if (/^#post/i.test(url.hash)) {
+    const match = /^#post([1-9]\d*)$/.exec(url.hash);
+    if (!match || !Number.isSafeInteger(Number(match[1]))) throw new ForumError('INVALID_URL', 'The explicit post anchor is invalid.');
+    anchor = match[1];
+  }
+  if (query && anchor && query !== anchor) throw new ForumError('INVALID_URL', 'Post query and fragment identify different posts.', { queryPost: query, anchorPost: anchor });
+  return query || anchor ? Number(query ?? anchor) : undefined;
+}
+
+/** Numeric thread identity, independent of rewritten title/page suffixes. */
+export function threadIdentity(input: string): number | undefined {
+  const url = new URL(forumUrl(input));
+  if (url.pathname === '/forum/showthread.php') return Number(url.searchParams.get('t')) || undefined;
+  if (/^\/forum\/(?!members\/)[a-z0-9_-]+\/\d+[^/]*\.html$/i.test(url.pathname)) return Number(url.pathname.match(/\/(\d+)[^/]*\.html$/)?.[1]) || undefined;
+  return undefined;
 }
