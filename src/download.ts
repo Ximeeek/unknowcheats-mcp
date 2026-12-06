@@ -1,3 +1,4 @@
+import { unicodeSlice } from './unicode.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, rename, rm } from 'node:fs/promises';
@@ -15,7 +16,7 @@ export function attachmentUrl(input: string): string {
 }
 
 export function safeFilename(input: string): string {
-  const name = input.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_').replace(/[. ]+$/g, '').slice(0, 140);
+  const name = unicodeSlice(input.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '_').replace(/[. ]+$/g, ''), 0, 140);
   return !name || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(name) ? `attachment-${name || 'download.bin'}` : name;
 }
 
