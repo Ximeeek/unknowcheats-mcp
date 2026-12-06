@@ -7,7 +7,7 @@ future response or authenticated/admitted browser state.
 
 | Finding | Repair and regression |
 | --- | --- |
-| F06 | Verify requested/resolved/canonical numeric thread identity before merging/indexing first or later pages. Wrong-thread page-two results remain explicit missing-page/source errors and are never indexed under the requested thread. Exact post selectors retain their global ID check. Renamed slugs with the same numeric ID remain valid. |
+| F06 | Verify requested/resolved/canonical numeric thread identity before merging/indexing first or later pages. Wrong-thread page-two results remain explicit missing-page/source errors and are never indexed under the requested thread. Exact post selectors retain their global ID check; whole-thread URLs passed to read_post also retain the requested thread identity. Renamed slugs with the same numeric ID remain valid. |
 | F07 | Validate board/profile/file routes and expected markup. A board needs thread records, child-board directory records or an explicit empty thread-list marker. A profile requires a native/explicit profile container. A native file detail table needs File Name, Description and actual metadata labels. Generic/plausibly labeled ordinary HTML does not become a complete domain result. |
 | F08 | Profile fields come only from verified profile sections; the display name excludes online/offline/status decorations. File fields come from native file detail tables/description containers; unrelated login labels and top-download rows are excluded. Actual native file description text is recovered as passive text. |
 | F09 | Each post reports available/returned/omitted code, quote and link counts, plus quote-length cuts. Every omission affects aggregate output coverage. `extract_code.blocksAvailable` is counted before its return cap and before the ordinary per-post 12-block cap; `blockOffset`/`nextBlockOffset` recover later blocks with the same source/page/post scope. |
@@ -18,7 +18,7 @@ future response or authenticated/admitted browser state.
 
 ## Verification
 
-- `npm test`: **120 passing**, zero failed/skipped; **18 added** over the 102-test baseline.
+- `npm test`: **121 passing**, zero failed/skipped; **19 added** over the 102-test baseline.
 - `npm run check` and `npm run build`: passed.
 - `npm run test:audit`: **10 compiled MCP dispatch checks**, including discovery,
   malformed exact targets, false board results, clean profile names, cross-thread

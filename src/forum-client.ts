@@ -276,6 +276,7 @@ export class ForumClient {
     // A post-addressed thread URL resolves its containing page; filter by ID below.
     if (target.pathname === '/forum/showpost.php' && target.searchParams.has('p')) target.pathname = '/forum/showthread.php';
     const snapshot = await this.browser.read(forumUrl(target.href), true);
+    assertThreadIdentity(input, snapshot);
     const parsed = parseThread(snapshot.html, snapshot.url);
     assertThreadIdentity(input, snapshot);
     const posts = postId ? parsed.posts.filter(post => post.id === postId) : parsed.posts;

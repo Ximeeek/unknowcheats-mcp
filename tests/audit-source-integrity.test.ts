@@ -55,3 +55,10 @@ test('F08 observed classic profile and file template retain scoped native fields
   const file = '<table><tr><td>File Name:</td><td>Example</td><td></td></tr><tr><td>Author:</td><td>Writer</td></tr><tr><td>Description</td></tr><tr><td>Passive description</td></tr></table>';
   assert.equal(parseDownload(file, home + 'downloads.php?do=file&id=19').description, 'Passive description');
 });
+
+test('F06 exact post reads retain explicit thread coordinates while numeric posts may resolve their thread', async () => {
+  const client = new ForumClient({ read: async () => snap(home + 'game/456-other.html', post), search: async () => { throw Error('unused'); } }, {} as LocalSearchIndex);
+  await assert.rejects(client.readPost(home + 'game/123-topic.html'), { code: 'SOURCE_MISMATCH' });
+  await assert.rejects(client.readPost(home + 'showthread.php?t=123&p=1'), { code: 'SOURCE_MISMATCH' });
+  assert.equal((await client.readPost('1')).posts[0]?.id, 1);
+});
