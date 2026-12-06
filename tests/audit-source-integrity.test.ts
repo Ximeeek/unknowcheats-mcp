@@ -48,3 +48,10 @@ test('F07 plausible labels alone cannot manufacture a verified profile or file',
   assert.throws(() => parseUser('<h1>Forum</h1><dl><dt>Posts:</dt><dd>3999999</dd></dl>', home + 'members/9.html'), { code: 'PARSE_ERROR' });
   assert.throws(() => parseDownload('<h1>Forum</h1><table><tr><td>Author:</td><td>Sidebar</td></tr></table>', home + 'downloads.php?do=file&id=19'), { code: 'PARSE_ERROR' });
 });
+
+test('F08 observed classic profile and file template retain scoped native fields', () => {
+  const profile = '<div id="main_userinfo"><div id="username_box"><h1><span style="color:red">DrWhat</span><span class="smallfont">DrWhat is offline</span></h1></div></div><div id="stats"><dl><dt>Join Date</dt><dd>12th April 2013</dd><dt>Total Posts</dt><dd>2,796</dd></dl></div><table><tr><td>User Name:</td><td>Password:</td></tr></table>';
+  const user = parseUser(profile, home + 'members/398315.html'); assert.equal(user.name, 'DrWhat'); assert.equal(user.postCount, 2796); assert.equal(user.fields['User Name'], undefined);
+  const file = '<table><tr><td>File Name:</td><td>Example</td><td></td></tr><tr><td>Author:</td><td>Writer</td></tr><tr><td>Description</td></tr><tr><td>Passive description</td></tr></table>';
+  assert.equal(parseDownload(file, home + 'downloads.php?do=file&id=19').description, 'Passive description');
+});

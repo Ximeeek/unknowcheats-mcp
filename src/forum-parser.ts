@@ -348,7 +348,7 @@ export function parseUser(html: string, url: string): ParsedUser {
   const name = inline(heading.text()).replace(/\s+(.+?) is (?:offline|online(?: now)?)$/i, '').trim();
   const fieldScopes = root.find('dl, #view-statistics, #view-aboutme, #stats, .profilefields, table').filter((_, item) => {
     const node = $(item);
-    return !node.find('table').length && /(?:Join Date|Joined|(?:Total )?Posts|Rep(?:utation)?(?: Power)?):?/i.test(node.text());
+    return !node.find('table').length;
   });
   if (!name || !fieldScopes.length) throw new ForumError('PARSE_ERROR', 'The member profile template or display name was not recognized.', { url });
   const fields = Object.assign({}, ...fieldScopes.toArray().map(item => labeledFields($, $('<section>').append($(item).clone())))) as Record<string, string>;
