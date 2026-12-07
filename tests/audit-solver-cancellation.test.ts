@@ -103,6 +103,23 @@ test('D03 abort cancels streamed bodies immediately and late ignored-abort respo
   assert.equal(bodyCancelled, 1); await streamed.close();
 });
 
+test('D03 a cancelled late success never poisons a subsequent read of the same source', async () => {
+  const held = gate(); const started = gate(); let calls = 0;
+  const client = fixture(async () => {
+    if (++calls === 1) { started.release(); await held.promise; }
+    return response();
+  });
+  const controller = new AbortController();
+  const first = client.get(HOME, { signal: controller.signal });
+  const rejected = assert.rejects(first, { code: 'REQUEST_CANCELLED' });
+  await started.promise; controller.abort(); await rejected;
+  held.release(); await delay(10);
+  assert.equal(client.status().cacheEntries, 0);
+  assert.equal((await client.get(HOME)).fromCache, false);
+  assert.equal(calls, 2); assert.equal(client.status().cacheEntries, 1);
+  await client.close();
+});
+
 test('D04 bounded admission releases slots after queued cancellation and shutdown aborts active I/O', async () => {
   const started = gate(); let activeSignal!: AbortSignal; let calls = 0;
   const client = fixture(async (_url, init) => { activeSignal = init!.signal!; calls++; started.release(); return new Promise<Response>(() => {}); });
