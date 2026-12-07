@@ -2,13 +2,16 @@
 
 This assessment describes the independent, unofficial `unknowcheats-mcp`
 project. It is not an UnknownCheats product or a statement from its forum staff.
-The current server exposes 23 tools; the checked suite contains 102 tests. See
+The current server exposes 23 tools; the checked suite contains 146 tests. See
 the [README](../README.md#project-status-and-documentation) for setup and the
 documentation map.
 
-Assessment updated **2026-12-06**; earlier browser observations retain their original dates. The goal is to let an
+Assessment updated **2026-12-07**; earlier browser observations retain their original dates. The goal is to let an
 agent find the right place, obtain attributable evidence, assess freshness and
 continue work efficiently. Tool count alone does not establish those abilities.
+
+The [deep audit repairs](deep-audit-remediation-2026-12-07.md) document current
+source binding, admission-time cancellation and recoverable output windows.
 
 ## Categories, boards and threads are different
 

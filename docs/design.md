@@ -1,9 +1,9 @@
 # Tool analysis and architecture
 
-Reviewed **2026-12-06** for the independent, unofficial `unknowcheats-mcp`
+Reviewed **2026-12-07** for the independent, unofficial `unknowcheats-mcp`
 project, version 0.1.0. UnknownCheats does not maintain or endorse this server.
 The current interface has 23 tools, one guide resource and one research prompt;
-102 automated tests exercise its offline behavior. Setup is documented in the
+146 automated tests exercise its offline behavior. Setup is documented in the
 [README](../README.md), and capability gaps in the
 [agent assessment](agent-capabilities.md).
 
@@ -92,8 +92,12 @@ same parsers/index. Its cookies and driver errors are discarded. Selenium's
 synthetic 200 is represented internally as unknown status 0, and public source
 metadata reports `httpStatus: null` with `solver_html` transport. Reads serialize,
 enforce pacing, response/envelope byte limits, a real deadline, a bounded pending
-queue and a 32 MiB serialized cache. Cache clear generations prevent older work
-from refilling a cleared cache. Closing MCP drains accepted helper work. The
+queue and a 32 MiB serialized cache. The absolute deadline starts at admission
+and includes queue wait, pacing, helper I/O and body reads. Caller cancellation
+removes queued work and aborts active local I/O. Cache clear generations and
+abort checks prevent cleared or cancelled work from refilling the cache.
+Closing MCP aborts waiting and active helper work. FlareSolverr owns eventual
+temporary-browser cleanup; its submitted solve timeout uses the remaining budget. The
 normal browser/profile lifecycle remains independent; solver-only session close
 does not attach, lock, launch or close a normal browser.
 
@@ -115,6 +119,14 @@ body-search and sort controls there return `SEARCH_FILTER_UNSUPPORTED`.
 ## Bounds and evidence limits
 
 Live reads are serialized and paced. Tools cap pages, threads, posts, code blocks and content length; a shared response content budget preserves source/coverage metadata. Memory HTML cache entries retain their fetch date. The offline index contains only extracted evidence, is capped at 5,000 documents and uses atomic snapshots. A failed/corrupt index does not erase a successful live read; the result reports the indexing error.
+
+Listing and search caps disclose returned/omitted counts separately from fetched
+page completeness. Bounded intra-page continuation fingerprints the deduplicated
+results and page state; changed snapshots fail explicitly. Attachment description
+windows disclose original/returned lengths and a Unicode-safe recovery offset,
+including cuts imposed by the aggregate response budget. Numeric URL identities
+must be positive safe integers before reads or comparisons. See the
+[deep audit repair contracts](deep-audit-content-repairs-2026-12-06.md).
 
 Thread page URLs use vBulletin's thread ID when necessary. This avoids treating a numeric word in a title as a page suffix. Default output prioritizes the latest pages, and per-page returned post counts distinguish fetched coverage from returned content. Relative or timezone-free forum dates remain source labels rather than guessed ISO dates.
 

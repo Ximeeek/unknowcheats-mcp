@@ -15,7 +15,7 @@ Run `npm ci`, `npm run check`, `npm test`, and `npm run build` before pushing.
 Tests use synthetic fixtures; optional live checks must clearly distinguish a
 Cloudflare or login requirement from a successful forum response.
 
-Current documentation describes version 0.1.0 with 23 tools and 102 automated
+Current documentation describes version 0.1.0 with 23 tools and 146 automated
 tests. When those contracts change, update the README tool table, the
 [capability assessment](docs/agent-capabilities.md), architecture notes and
 relevant validation records together. Separate implemented functions from
