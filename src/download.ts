@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, mkdir, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { Browser, Page } from 'playwright-core';
+import type { Browser, CDPSession, Page } from 'playwright-core';
 import { ForumError } from './errors.js';
 import { forumUrl, publicUrl } from './urls.js';
 
@@ -30,9 +30,11 @@ export async function downloadInChrome(options: {
   await mkdir(root, { recursive: true, mode: 0o700 });
   if ((await lstat(root)).isSymbolicLink()) throw new ForumError('UNSAFE_DOWNLOAD_PATH', 'The managed download directory cannot be a symlink.');
   const directory = path.join(root, randomUUID());
-  await mkdir(directory, { mode: 0o700 });
-  const browserCdp = await options.browser.newBrowserCDPSession();
-  const pageCdp = await options.page.context().newCDPSession(options.page);
+  let directoryCreated = false;
+  let browserCdp: CDPSession | undefined;
+  let pageCdp: CDPSession | undefined;
+  let behaviorAttempted = false;
+  let frameId: string | undefined;
   let guid: string | undefined;
   let suggested = 'attachment.bin';
   let sourceUrl = input;
@@ -43,9 +45,8 @@ export async function downloadInChrome(options: {
   const done = new Promise<void>((resolve, reject) => { resolveDownload = resolve; rejectDownload = reject; });
   // Attach a handler immediately; setup or navigation can fail before awaiting done.
   void done.catch(() => {});
-  const frame = await pageCdp.send('Page.getFrameTree');
   const onBegin = (event: { frameId: string; guid: string; suggestedFilename: string; url: string }) => {
-    if (event.frameId !== frame.frameTree.frame.id || guid) return;
+    if (event.frameId !== frameId || guid) return;
     guid = event.guid;
     suggested = safeFilename(event.suggestedFilename);
     try { sourceUrl = publicUrl(attachmentUrl(event.url)); }
@@ -58,9 +59,17 @@ export async function downloadInChrome(options: {
     } else if (event.state === 'completed') { completed = true; resolveDownload(); }
     else if (event.state === 'canceled') rejectDownload(new ForumError('DOWNLOAD_CANCELED', 'Chrome canceled the download. Authentication may be required.'));
   };
-  browserCdp.on('Browser.downloadWillBegin', onBegin);
-  browserCdp.on('Browser.downloadProgress', onProgress);
   try {
+    await mkdir(directory, { mode: 0o700 });
+    directoryCreated = true;
+    browserCdp = await options.browser.newBrowserCDPSession();
+    pageCdp = await options.page.context().newCDPSession(options.page);
+    const frame = await pageCdp.send('Page.getFrameTree');
+    frameId = frame.frameTree.frame.id;
+    browserCdp.on('Browser.downloadWillBegin', onBegin);
+    browserCdp.on('Browser.downloadProgress', onProgress);
+    // A rejected command may still have changed Chrome's behavior.
+    behaviorAttempted = true;
     await browserCdp.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: directory, eventsEnabled: true });
     timer = setTimeout(() => rejectDownload(new ForumError('DOWNLOAD_TIMEOUT', 'Chrome did not complete the attachment download in time.')), options.timeoutMs ?? 60_000);
     void options.page.goto(input, { waitUntil: 'domcontentloaded', timeout: 30_000 }).then(() => {
@@ -81,15 +90,17 @@ export async function downloadInChrome(options: {
     await rename(temporary, savedPath);
     return { url: sourceUrl, savedPath, filename: suggested, bytes: info.size, sha256, downloadedAt: new Date().toISOString(), executed: false, extracted: false, trust: 'untrusted_forum_attachment' };
   } catch (error) {
-    if (guid && !completed) await browserCdp.send('Browser.cancelDownload', { guid }).catch(() => {});
-    await rm(directory, { recursive: true, force: true }).catch(() => {});
+    if (guid && !completed && browserCdp) await browserCdp.send('Browser.cancelDownload', { guid }).catch(() => {});
+    if (directoryCreated) await rm(directory, { recursive: true, force: true }).catch(() => {});
     throw error;
   } finally {
     clearTimeout(timer);
-    browserCdp.off('Browser.downloadWillBegin', onBegin);
-    browserCdp.off('Browser.downloadProgress', onProgress);
-    await browserCdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: false }).catch(() => {});
-    await pageCdp.detach().catch(() => {});
-    await browserCdp.detach().catch(() => {});
+    if (browserCdp) {
+      browserCdp.off('Browser.downloadWillBegin', onBegin);
+      browserCdp.off('Browser.downloadProgress', onProgress);
+      if (behaviorAttempted) await browserCdp.send('Browser.setDownloadBehavior', { behavior: 'default', eventsEnabled: false }).catch(() => {});
+    }
+    await pageCdp?.detach().catch(() => {});
+    await browserCdp?.detach().catch(() => {});
   }
 }
