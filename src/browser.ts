@@ -211,7 +211,7 @@ export class BrowserSession {
         check(); const page = await this.start(); check();
         const value = await requestSignal.run(operationSignal, () => task(page)); check();
         return value;
-      } catch (error) { check(); if (recover) return await recover(error); throw error; }
+      } catch (error) { check(); if (recover) return await requestSignal.run(operationSignal, () => recover(error)); throw error; }
       finally { if (!operationSignal.aborted) await this.saveCheckpoint(); }
     }, signal);
     return next;
@@ -389,14 +389,15 @@ export class BrowserSession {
 
   async read(input: string, fresh = false): Promise<PageSnapshot> {
     if (this.closing) throw new ForumError('SESSION_CLOSED', 'The browser session is shutting down.');
+    if (requestSignal.getStore()?.aborted) throw new ForumError('REQUEST_CANCELLED', 'The forum read was cancelled.');
     const url = forumUrl(input);
     const nativeSearchResult = new URL(url).pathname === '/forum/search.php' && new URL(url).searchParams.has('searchid');
     if (nativeSearchResult && this.config.transport === 'solver') throw new ForumError('BROWSER_REQUIRED', 'Saved native search results require their normal browser session.');
-    if (!nativeSearchResult && (this.config.transport === 'solver' || this.solverPreferred)) return this.solver.get(url, { fresh });
+    if (!nativeSearchResult && (this.config.transport === 'solver' || this.solverPreferred)) return this.solver.get(url, { fresh, signal: requestSignal.getStore() });
     const cached = this.cache.get(url);
     if (!fresh && cached && cached.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...cached.snapshot, fromCache: true }; }
     return this.withPage(async page => {
-      if (this.solverPreferred && !nativeSearchResult) return this.solver.get(url, { fresh });
+      if (this.solverPreferred && !nativeSearchResult) return this.solver.get(url, { fresh, signal: requestSignal.getStore() });
       // Recheck after acquiring the queue: concurrent identical reads share the result.
       const existing = this.cache.get(url);
       if (!fresh && existing && existing.expiresAt > Date.now()) { this.metrics.cacheHits++; return { ...existing.snapshot, fromCache: true }; }
@@ -409,7 +410,7 @@ export class BrowserSession {
       if (nativeSearchResult || this.config.transport === 'browser' || !this.config.htmlSolverUrl || !(error instanceof ForumError) || error.code !== 'CHALLENGE_REQUIRED') throw error;
       this.solverPreferred = true;
       this.cache.clear();
-      return this.solver.get(url, { fresh });
+      return this.solver.get(url, { fresh, signal: requestSignal.getStore() });
     });
   }
 

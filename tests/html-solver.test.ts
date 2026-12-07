@@ -120,7 +120,7 @@ test('rendered UTF-8 bytes and both declared and streamed envelope sizes are bou
   assert.equal(cancelled, 1);
 });
 
-test('reads serialize and a pending cache clear cannot be undone by older work', async () => {
+test('reads serialize and shutdown cancels accepted reads without restoring cleared cache', async () => {
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { entered = resolve; });
@@ -129,13 +129,14 @@ test('reads serialize and a pending cache clear cannot be undone by older work',
     maxActive = Math.max(maxActive, ++active); entered(); await gate; active--;
     return json(envelope());
   });
-  const first = client.get('/forum/');
+  const first = client.get('/forum/').catch(error => error.code);
   await started;
-  const second = client.get('/forum/forumdisplay.php?f=1');
+  const second = client.get('/forum/forumdisplay.php?f=1').catch(error => error.code);
   client.clearCache();
   const closing = client.close();
   await assert.rejects(client.get('/forum/'), { code: 'TRANSPORT_CLOSED' });
-  release(); await Promise.all([first, second, closing]);
+  assert.equal(await first, 'TRANSPORT_CLOSED'); assert.equal(await second, 'TRANSPORT_CLOSED');
+  await closing; release();
   assert.equal(maxActive, 1); assert.equal(client.status().cacheEntries, 0); assert.equal(client.status().pendingReads, 0);
 });
 

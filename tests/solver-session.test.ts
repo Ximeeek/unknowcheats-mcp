@@ -84,18 +84,18 @@ test('existing native search results remain in the member browser after public-r
   } finally { await session.close(); }
 });
 
-test('closing drains an accepted solver read and rejects subsequent reads', async () => {
+test('closing aborts an accepted solver read and rejects subsequent reads', async () => {
   const settings = config({ UC_TRANSPORT: 'solver' });
   let release!: () => void, entered!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const started = new Promise<void>(resolve => { entered = resolve; });
   const session = new BrowserSession(settings, { solver: new HtmlSolverClient(settings, async () => { entered(); await gate; return response(); }) });
-  const read = session.read(HOME); await started;
+  const read = session.read(HOME).catch(error => error.code); await started;
   let closed = false;
   const closing = session.close().then(() => { closed = true; });
   await assert.rejects(session.read(HOME), { code: 'SESSION_CLOSED' });
-  assert.equal(closed, false); release();
-  await Promise.all([read, closing]); assert.equal(closed, true);
+  assert.equal(await read, 'TRANSPORT_CLOSED'); await closing;
+  assert.equal(closed, true); release();
 });
 
 test('exact post reads canonicalize legacy guest redirects and never substitute another post', async () => {

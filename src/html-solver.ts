@@ -4,18 +4,26 @@ import { identifyAccess } from './forum-parser.js';
 import { forumUrl, publicUrl } from './urls.js';
 import { validateHtmlSolverUrl, type Config } from './config.js';
 import { ForumError } from './errors.js';
+import { requestSignal } from './request-context.js';
 import type { PageSnapshot } from './browser.js';
 
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 const MAX_PENDING_REQUESTS = 32;
 
 type Cached = { result: PageSnapshot; expiresAt: number; bytes: number };
+type PendingRead = {
+  url: string; fresh: boolean; generation: number; deadline: number;
+  controller: AbortController; signal?: AbortSignal; abort?: () => void;
+  timer?: ReturnType<typeof setTimeout>; settled: boolean;
+  resolve: (value: PageSnapshot) => void; reject: (error: unknown) => void;
+};
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 
 /** Real rendered HTML through a local FlareSolverr-compatible helper, never the forum API. */
 export class HtmlSolverClient {
-  private queue: Promise<unknown> = Promise.resolve();
-  private pending = 0;
+  private waiting: PendingRead[] = [];
+  private active?: PendingRead;
+  private running: Promise<void> = Promise.resolve();
   private closed = false;
   private lastStarted = 0;
   private cooldownUntil = 0;
@@ -26,45 +34,91 @@ export class HtmlSolverClient {
 
   constructor(private readonly config: Config, private readonly fetchImpl: typeof fetch = fetch) {}
 
-  async get(input: string, options: { fresh?: boolean } = {}): Promise<PageSnapshot> {
+  async get(input: string, options: { fresh?: boolean; signal?: AbortSignal; deadline?: number } = {}): Promise<PageSnapshot> {
     const url = solverReadUrl(input);
     if (this.closed) throw new ForumError('TRANSPORT_CLOSED', 'The unattended HTML transport has closed.');
+    const signal = options.signal ?? requestSignal.getStore();
+    if (signal?.aborted) throw new ForumError('REQUEST_CANCELLED', 'The unattended HTML read was cancelled.');
     if (!this.config.htmlSolverUrl) throw new ForumError('HTML_SOLVER_NOT_CONFIGURED', 'Configure a local HTML solver endpoint before using this transport.');
-    if (this.pending >= MAX_PENDING_REQUESTS) throw new ForumError('CLIENT_BUSY', 'Too many pending unattended HTML reads.');
-    this.pending++;
-    const generation = this.generation;
-    const task = this.queue.then(async () => {
-      const cached = this.cache.get(url);
-      if (!options.fresh && cached && cached.expiresAt > Date.now()) return { ...cached.result, fromCache: true };
-      if (this.cooldownUntil > Date.now()) throw new ForumError('RATE_LIMITED', 'The HTML solver is waiting for the forum cooldown.', { retryAfterMs: this.cooldownUntil - Date.now() });
-      await delay(Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now()));
-      this.lastStarted = Date.now();
-      const result = await this.request(url);
-      if (generation === this.generation) this.remember(url, result);
-      return { ...result };
+    if (this.waiting.length + Number(!!this.active) >= MAX_PENDING_REQUESTS) throw new ForumError('CLIENT_BUSY', 'Too many pending unattended HTML reads.');
+    // The helper's allowance and the existing five-second transport grace form
+    // one admission budget, including queue wait, pacing, fetch and body reads.
+    const deadline = Math.min(options.deadline ?? Infinity, Date.now() + this.config.htmlSolverTimeoutMs + 5000);
+    if (deadline <= Date.now()) throw new ForumError('HTML_SOLVER_TIMEOUT', 'The unattended HTML read exceeded its admission deadline.');
+    return new Promise<PageSnapshot>((resolve, reject) => {
+      const entry: PendingRead = { url, fresh: options.fresh ?? false, generation: this.generation, deadline, controller: new AbortController(), signal, settled: false, resolve, reject };
+      entry.abort = () => this.interrupt(entry, new ForumError('REQUEST_CANCELLED', 'The unattended HTML read was cancelled.'));
+      signal?.addEventListener('abort', entry.abort, { once: true });
+      entry.timer = setTimeout(() => this.interrupt(entry, new ForumError('HTML_SOLVER_TIMEOUT', 'The unattended HTML read exceeded its admission deadline, including queue wait.')), Math.max(0, deadline - Date.now()));
+      this.waiting.push(entry);
+      this.pump();
     });
-    this.queue = task.catch(() => {});
-    try { return await task; }
-    finally { this.pending--; }
   }
 
-  private async request(url: string): Promise<PageSnapshot> {
+  private interrupt(entry: PendingRead, error: ForumError): void {
+    if (entry.settled) return;
+    entry.controller.abort(error);
+    this.finish(entry, error);
+  }
+
+  private finish(entry: PendingRead, error?: unknown, value?: PageSnapshot): void {
+    if (entry.settled) return;
+    entry.settled = true;
+    clearTimeout(entry.timer);
+    if (entry.abort) entry.signal?.removeEventListener('abort', entry.abort);
+    const index = this.waiting.indexOf(entry);
+    if (index >= 0) this.waiting.splice(index, 1);
+    if (error) entry.reject(error); else entry.resolve(value!);
+  }
+
+  private pump(): void {
+    if (this.closed || this.active || !this.waiting.length) return;
+    const entry = this.waiting.shift()!;
+    this.active = entry;
+    this.running = this.perform(entry).then(value => this.finish(entry, undefined, value), error => this.finish(entry, error)).finally(() => {
+      this.active = undefined;
+      this.pump();
+    });
+  }
+
+  private async perform(entry: PendingRead): Promise<PageSnapshot> {
+    const { signal } = entry.controller;
+    signal.throwIfAborted();
+    const cached = this.cache.get(entry.url);
+    if (!entry.fresh && cached && cached.expiresAt > Date.now()) return { ...cached.result, fromCache: true };
+    if (this.cooldownUntil > Date.now()) throw new ForumError('RATE_LIMITED', 'The HTML solver is waiting for the forum cooldown.', { retryAfterMs: this.cooldownUntil - Date.now() });
+    const pause = Math.max(0, this.lastStarted + this.config.requestIntervalMs - Date.now());
+    if (pause) {
+      try { await delay(pause, undefined, { signal }); }
+      catch (error) { if (signal.aborted) throw signal.reason; throw error; }
+    }
+    signal.throwIfAborted();
+    if (Date.now() >= entry.deadline) throw new ForumError('HTML_SOLVER_TIMEOUT', 'The unattended HTML read exceeded its admission deadline.');
+    this.lastStarted = Date.now();
+    const result = await this.request(entry.url, signal, entry.deadline);
+    signal.throwIfAborted();
+    if (!this.closed && entry.generation === this.generation) this.remember(entry.url, result);
+    return { ...result };
+  }
+
+  private async request(url: string, signal: AbortSignal, deadline: number): Promise<PageSnapshot> {
     const endpoint = validateHtmlSolverUrl(this.config.htmlSolverUrl!);
-    const controller = new AbortController();
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     // JSON escaping can expand one source byte sixfold. Cookies/metadata have a
     // separate small allowance and are discarded, never imported or returned.
     const maxEnvelopeBytes = 6 * this.config.maxHtmlResponseBytes + 65_536;
     const operation = (async () => {
       this.requests++;
       const response = await this.fetchImpl(endpoint, {
-        method: 'POST', redirect: 'error', credentials: 'omit', signal: controller.signal,
+        method: 'POST', redirect: 'error', credentials: 'omit', signal,
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         // No session ID: the helper owns and destroys a temporary browser in
         // its finally block, including failed solves. No orphaned MCP sessions.
-        body: JSON.stringify({ cmd: 'request.get', url, maxTimeout: this.config.htmlSolverTimeoutMs }),
+        body: JSON.stringify({ cmd: 'request.get', url, maxTimeout: Math.max(1, Math.min(this.config.htmlSolverTimeoutMs, Math.floor(deadline - Date.now()))) }),
       });
+      // Fetch implementations may ignore abort. Discard a late response before
+      // acquiring its reader, and never turn cancelled work into cached success.
+      if (signal.aborted) { void response.body?.cancel().catch(() => {}); throw signal.reason; }
       if (!response.ok || !/^application\/json\b/i.test(response.headers.get('content-type') ?? '') || !response.body) {
         void response.body?.cancel().catch(() => {});
         throw new ForumError('HTML_SOLVER_UNAVAILABLE', 'The local HTML solver did not return a successful JSON response.');
@@ -79,7 +133,7 @@ export class HtmlSolverClient {
       let total = 0;
       for (;;) {
         const part = await reader.read();
-        if (controller.signal.aborted) throw new ForumError('HTML_SOLVER_TIMEOUT', 'The unattended HTML read exceeded its deadline.');
+        signal.throwIfAborted();
         if (part.done) break;
         total += part.value.byteLength;
         if (total > maxEnvelopeBytes) {
@@ -115,19 +169,22 @@ export class HtmlSolverClient {
       // misrepresent that synthetic value as an observed forum HTTP status.
       return { html: solution.response, url: sourceUrl, title: load(solution.response)('title').text(), fetchedAt: new Date().toISOString(), fromCache: false, transport: 'solver_html' as const, status: 0, cloudflareChallenge: false };
     })();
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
+    let abort!: () => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      abort = () => {
         void reader?.cancel().catch(() => {});
-        reject(new ForumError('HTML_SOLVER_TIMEOUT', 'The unattended HTML read exceeded its deadline.'));
-      }, this.config.htmlSolverTimeoutMs + 5000);
+        reject(signal.reason);
+      };
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort();
     });
-    try { return await Promise.race([operation, timeout]); }
+    try { return await Promise.race([operation, interrupted]); }
     catch (error) {
+      if (signal.aborted) throw signal.reason;
       if (error instanceof ForumError) throw error;
       throw new ForumError('HTML_SOLVER_UNAVAILABLE', 'The local HTML solver is unavailable. Start the configured helper and retry.');
     } finally {
-      if (timer) clearTimeout(timer);
+      signal.removeEventListener('abort', abort);
       try { reader?.releaseLock(); } catch { /* A cancelled read may still be settling. */ }
     }
   }
@@ -148,8 +205,13 @@ export class HtmlSolverClient {
   }
 
   clearCache(): number { const removed = this.cache.size; this.generation++; this.cache.clear(); this.cacheBytes = 0; return removed; }
-  status() { return { configured: !!this.config.htmlSolverUrl, backend: 'flaresolverr', temporaryBrowserPerRead: true, pendingReads: this.pending, requests: this.requests, cacheEntries: this.cache.size, cacheBytes: this.cacheBytes, timeoutMs: this.config.htmlSolverTimeoutMs }; }
-  async close(): Promise<void> { this.closed = true; await this.queue; this.clearCache(); }
+  status() { return { configured: !!this.config.htmlSolverUrl, backend: 'flaresolverr', temporaryBrowserPerRead: true, pendingReads: this.waiting.length + Number(!!this.active), queuedReads: this.waiting.length, requests: this.requests, cacheEntries: this.cache.size, cacheBytes: this.cacheBytes, timeoutMs: this.config.htmlSolverTimeoutMs, operationTimeoutMs: this.config.htmlSolverTimeoutMs + 5000 }; }
+  async close(): Promise<void> {
+    this.closed = true;
+    for (const entry of [...this.waiting, ...(this.active ? [this.active] : [])]) this.interrupt(entry, new ForumError('TRANSPORT_CLOSED', 'The unattended HTML transport has closed.'));
+    await this.running;
+    this.clearCache();
+  }
 }
 
 /** Solver reads never trigger native search submission or an attachment download. */
