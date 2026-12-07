@@ -16,13 +16,14 @@ handshake alone does not establish forum access.
 
 ## Project status and documentation
 
-Documentation reviewed **2026-12-06**, for version **0.1.0**: **23 MCP tools**,
-**102 automated tests**, and CI on Windows/Linux with Node.js 22/24. The earlier tested
+Documentation reviewed **2026-12-07**, for version **0.1.0**: **23 MCP tools**,
+**146 automated tests**, and CI on Windows/Linux with Node.js 22/24. The earlier tested
 local installation uses signed-in **Camoufox with `UC_HEADLESS=true`**; portable
 defaults remain visible Chromium for initial setup.
 
 | Document | Scope |
 | --- | --- |
+| [Deep audit repairs](docs/deep-audit-remediation-2026-12-07.md) | Cancellation/deadlines, source validation, recoverable output windows and download cleanup |
 | [Agent capabilities](docs/agent-capabilities.md) | Tool coverage, category/board hierarchy, evidence limits and future priorities |
 | [Architecture](docs/design.md) | Browser lifecycle, parsing, search continuation, caches and index |
 | [Browser trials](docs/browser-driver-trials.md) | Dated guest, signed-in and headless results, including rate-limit behavior |
