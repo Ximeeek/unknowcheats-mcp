@@ -1,0 +1,33 @@
+name: xim3k hub compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hub-contract:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: [22, 24]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Validate committed Hub metadata
+        run: node scripts/check-hub-compatibility.mjs
+      - name: Install frozen dependencies
+        run: npm ci
+      - name: Build advertised entrypoint
+        run: npm run build
+      - name: Probe MCP discovery without executing tools
+        run: node scripts/check-hub-compatibility.mjs --smoke

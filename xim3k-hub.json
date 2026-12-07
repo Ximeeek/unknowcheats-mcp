@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "id": "unknowncheats",
+  "name": "UnknownCheats",
+  "category": "hacking-mcp",
+  "runtime": {
+    "kind": "node",
+    "minimumMajor": 22
+  },
+  "install": {
+    "packageManager": "npm",
+    "buildScript": "build",
+    "frozenLockfile": true
+  },
+  "launch": {
+    "entrypoint": "dist/cli.js",
+    "args": [
+      "serve"
+    ]
+  },
+  "health": {
+    "minimumTools": 1
+  }
+}
