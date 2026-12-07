@@ -1,4 +1,5 @@
 import { unicodeSlice } from './unicode.js';
+import { createHash } from 'node:crypto';
 import { load } from 'cheerio';
 import type { BrowserSession, PageSnapshot } from './browser.js';
 import { ForumError, errorResult } from './errors.js';
@@ -43,14 +44,48 @@ function assertThreadIdentity(requestedUrl: string, snapshot: PageSnapshot): voi
   if (expected && (resolved !== expected || canonical && canonical !== expected)) throw new ForumError('SOURCE_MISMATCH', 'The returned page belongs to a different thread.', { requestedUrl, resolvedUrl: snapshot.url, requestedThreadId: expected, resolvedThreadId: resolved ?? null, canonicalThreadId: canonical ?? null });
 }
 function assertBoardIdentity(root: string, snapshot: PageSnapshot): void {
-  if (catalogUrl(snapshot.url) === root) return;
   const $ = load(snapshot.html);
-  const canonical = $('link[rel="canonical"]').attr('href');
-  if (canonical && catalogUrl(new URL(canonical, snapshot.url).href) === root) return;
-  const numeric = new URL(root).searchParams.get('f');
+  const mismatch = () => new ForumError('SOURCE_MISMATCH', 'The returned board differs from the requested board.', { requestedUrl: root, resolvedUrl: snapshot.url });
+  let resolved: string;
+  let canonical: string | undefined;
+  try {
+    resolved = catalogUrl(snapshot.url);
+    const declared = $('link[rel="canonical"]').attr('href');
+    canonical = declared ? catalogUrl(new URL(declared, snapshot.url).href) : undefined;
+  } catch { throw mismatch(); }
   const selected = $('#forumjump select[name="f"] option[selected], select#forumjump option[selected]').attr('value');
-  if (numeric && numeric === selected) return;
-  throw new ForumError('SOURCE_MISMATCH', 'The returned board differs from the requested board.', { requestedUrl: root, resolvedUrl: snapshot.url });
+  const coordinates = [root, resolved, ...(canonical ? [canonical] : [])];
+  const numericIds = coordinates.map(value => new URL(value).searchParams.get('f')).filter((value): value is string => value !== null);
+  if (selected && /^[1-9]\d*$/.test(selected)) numericIds.push(selected);
+  const slugs = coordinates.filter(value => !new URL(value).searchParams.has('f'));
+  // A canonical link cannot excuse a second, contradictory slug or numeric ID.
+  if (new Set(slugs).size > 1 || new Set(numericIds).size > 1) throw mismatch();
+  if (resolved === root) return;
+  // Numeric-to-rewritten redirects require the page's independent current-board selector.
+  const expectedId = new URL(root).searchParams.get('f');
+  const resolvedId = new URL(resolved).searchParams.get('f');
+  if ((expectedId || resolvedId) && selected === (expectedId ?? resolvedId)
+    && (expectedId ? canonical === root || canonical === resolved : canonical === root)) return;
+  throw mismatch();
+}
+
+interface OutputWindow { outputOffset?: number; snapshotId?: string }
+function validateOutputWindow(options: OutputWindow): void {
+  const offset = options.outputOffset ?? 0;
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100_000) throw new ForumError('INVALID_OFFSET', 'outputOffset must be between 0 and 100000.');
+  if (options.snapshotId !== undefined && !/^[a-f0-9]{64}$/.test(options.snapshotId)) throw new ForumError('INVALID_CONTINUATION', 'snapshotId must be the returned SHA-256 content fingerprint.');
+  if (offset > 0 && !options.snapshotId) throw new ForumError('INVALID_CONTINUATION', 'Use the snapshotId returned with the previous output window.');
+}
+function outputWindow<T>(items: T[], options: OutputWindow & { limit?: number }, scope: unknown) {
+  validateOutputWindow(options);
+  const offset = options.outputOffset ?? 0;
+  const snapshotId = createHash('sha256').update(JSON.stringify({ scope, items })).digest('hex');
+  if (options.snapshotId && options.snapshotId !== snapshotId) throw new ForumError('SNAPSHOT_CHANGED', 'The fetched result scope changed. Restart at outputOffset=0; no results were silently skipped.', { expectedSnapshotId: options.snapshotId, actualSnapshotId: snapshotId });
+  if (offset > items.length) throw new ForumError('INVALID_OFFSET', 'outputOffset exceeds the available results in this snapshot.', { available: items.length });
+  const selected = items.slice(offset, offset + (options.limit ?? 50));
+  const remainingCount = items.length - offset - selected.length;
+  const nextOutputOffset = remainingCount > 0 ? offset + selected.length : undefined;
+  return { selected, coverage: { returnedCount: selected.length, omittedCount: items.length - selected.length, remainingCount, outputOffset: offset, outputTruncated: offset > 0 || remainingCount > 0, snapshotId, ...(nextOutputOffset !== undefined ? { nextOutputOffset } : {}) } };
 }
 function profileIdentity(input: string): number {
   const url = new URL(forumUrl(input));
@@ -87,9 +122,12 @@ export class ForumClient {
   constructor(readonly browser: Reader, readonly index: LocalSearchIndex) {}
 
   async forumCatalog(options: { root?: string; query?: string; kind?: 'all' | 'category' | 'forum'; offset?: number; limit?: number; fresh?: boolean } = {}) {
-    const snapshot = await this.browser.read(catalogUrl(options.root), options.fresh);
+    const root = catalogUrl(options.root);
+    const snapshot = await this.browser.read(root, options.fresh);
+    assertBoardIdentity(root, snapshot);
     const parsed = parseForumCatalog(snapshot.html, snapshot.url);
-    if (!parsed.nodes.length && catalogUrl(options.root) === FORUM_HOME) throw new ForumError('PARSE_ERROR', 'No categories or boards could be parsed from the forum directory.', { url: snapshot.url });
+    const board = root === FORUM_HOME ? undefined : parseSubforum(snapshot.html, snapshot.url);
+    if (!parsed.nodes.length && (!board || !board.threads.length && !board.recognizedEmpty)) throw new ForumError('PARSE_ERROR', 'No directory or recognized leaf-board listing could be parsed from the requested page.', { url: snapshot.url });
     const terms = (options.query ?? '').normalize('NFKC').toLowerCase().split(/\s+/).filter(Boolean);
     const matches = parsed.nodes.filter(node => (!options.kind || options.kind === 'all' || node.kind === options.kind)
       && terms.every(term => `${node.title} ${node.description ?? ''} ${node.url ?? ''}`.normalize('NFKC').toLowerCase().includes(term)));
@@ -115,7 +153,8 @@ export class ForumClient {
     return { ...source(snapshot), title: parsed.title, totalMatches: matches.length, forums: matches.slice(0, options.limit ?? 100), truncated: matches.length > (options.limit ?? 100) };
   }
 
-  async browseSubforum(options: { subforum: string; page?: number; maxPages?: number; query?: string; limit?: number; fresh?: boolean }) {
+  async browseSubforum(options: { subforum: string; page?: number; maxPages?: number; query?: string; limit?: number; fresh?: boolean } & OutputWindow) {
+    validateOutputWindow(options);
     const root = catalogUrl(options.subforum);
     if (root === FORUM_HOME) throw new ForumError('INVALID_URL', 'browse_subforum requires a specific board or category.');
     const firstUrl = pageUrl(root, options.page ?? 1);
@@ -157,34 +196,42 @@ export class ForumClient {
     if (!pages.length && errors[0]) throw new ForumError(errors[0].error.code, errors[0].error.message, { url: firstUrl });
     const terms = (options.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
     const filtered = threads.filter(thread => terms.every(term => thread.title.toLowerCase().includes(term)));
+    const window = outputWindow(filtered, options, { root, query: options.query ?? '', pages: pages.map(page => page.url), next, errors });
+    const continuation = window.coverage.nextOutputOffset !== undefined ? {
+      tool: 'browse_subforum' as const,
+      arguments: { subforum: root, page: options.page ?? 1, maxPages: options.maxPages ?? 1, ...(options.query ? { query: options.query } : {}), limit: options.limit ?? 50, fresh: options.fresh ?? true, outputOffset: window.coverage.nextOutputOffset, snapshotId: window.coverage.snapshotId },
+    } : undefined;
     return {
       title, url: firstUrl, method: 'subforum_scan', trust: 'untrusted_forum_content',
-      threads: filtered.slice(0, options.limit ?? 50), matchesOnScannedPages: filtered.length,
-      coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length },
+      threads: window.selected, matchesOnScannedPages: filtered.length,
+      coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length, ...window.coverage, ...(continuation ? { continuation } : {}), continuationNote: 'Output continuation rereads the same bounded page scope and verifies its content fingerprint. A changed snapshot requires restarting at outputOffset=0. Page continuation via nextUrl is separate.' },
       pagination,
       subforums, breadcrumbs,
       warning: options.query ? 'This filters thread titles only on the listed scanned pages. It is not a complete forum search.' : undefined,
     };
   }
 
-  async searchForum(options: { query: string; titleOnly?: boolean; author?: string; sortBy?: string; maxPages?: number; limit?: number; subforum?: string }) {
+  async searchForum(options: { query: string; titleOnly?: boolean; author?: string; sortBy?: string; maxPages?: number; limit?: number; subforum?: string } & OutputWindow) {
     if (options.subforum) {
       if (options.author || options.titleOnly === false || options.sortBy) throw new ForumError('SEARCH_FILTER_UNSUPPORTED', 'subforum selects a bounded title scan. Author, body-search and sort filters require native search; they cannot be silently ignored. Omit subforum to use the native form.');
-      return this.browseSubforum({ subforum: options.subforum, query: options.query, maxPages: options.maxPages ?? 2, limit: options.limit, fresh: true });
+      return this.browseSubforum({ subforum: options.subforum, query: options.query, maxPages: options.maxPages ?? 2, limit: options.limit, outputOffset: options.outputOffset, snapshotId: options.snapshotId, fresh: true });
     }
+    if (options.outputOffset || options.snapshotId) throw new ForumError('INVALID_CONTINUATION', 'Native output windows continue through continue_search with the returned saved-search URL, outputOffset and snapshotId; no new search is submitted.');
     const first = await this.browser.search(options.query, options);
     return this.collectSearchResults(first, { ...options, method: 'forum_search_form' });
   }
 
-  async continueSearch(options: { url: string; maxPages?: number; limit?: number }) {
+  async continueSearch(options: { url: string; maxPages?: number; limit?: number } & OutputWindow) {
+    validateOutputWindow(options);
     const url = savedSearchUrl(options.url);
     const first = await this.browser.read(url, true);
     return this.collectSearchResults(first, { ...options, url, method: 'existing_search_results' });
   }
 
-  private async collectSearchResults(first: PageSnapshot, options: { query?: string; url?: string; method: 'forum_search_form' | 'existing_search_results'; maxPages?: number; limit?: number }) {
+  private async collectSearchResults(first: PageSnapshot, options: { query?: string; url?: string; method: 'forum_search_form' | 'existing_search_results'; maxPages?: number; limit?: number } & OutputWindow) {
     const parsed = parseSearch(first.html, first.url);
-    const savedId = options.url ? new URL(options.url).searchParams.get('searchid')! : undefined;
+    const savedId = (options.url ? new URL(options.url) : new URL(first.url)).searchParams.get('searchid') ?? undefined;
+    if (savedId) savedSearchUrl(first.url, savedId);
     if (savedId && parsed.errors.length && !parsed.results.length && !parsed.errors.includes('No matching forum results.')) throw new ForumError('SEARCH_RESULTS_UNAVAILABLE', 'Saved search results expired or their markup was not recognized. Run search_forum explicitly to create new results.', { url: options.url });
     const pages = [{ page: parsed.pagination.current, ...source(first) }];
     const results = [...parsed.results];
@@ -203,8 +250,20 @@ export class ForumClient {
         next = page.pagination.next;
       } catch (error) { errors.push(errorResult(error)); break; }
     }
-    const unique = [...new Map(results.map(result => [result.url, result])).values()];
-    return { ...(options.query !== undefined ? { query: options.query } : {}), ...(options.url ? { url: options.url } : {}), method: options.method, trust: 'untrusted_forum_content', results: unique.slice(0, options.limit ?? 50), matchesOnFetchedPages: unique.length, coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length }, warning: 'The forum determines search matching. Read the source threads before treating hits as evidence.' };
+    const identities = new Map<string, typeof results[number]>();
+    for (const result of results) {
+      const id = result.kind === 'thread' ? result.id : postCoordinate(result.url);
+      const key = id ? `${result.kind}:${id}` : result.url;
+      if (!identities.has(key)) identities.set(key, result);
+    }
+    const unique = [...identities.values()];
+    const window = outputWindow(unique, options, { url: first.url, pages: pages.map(page => page.url), next, errors });
+    let continuation: { tool: 'continue_search'; arguments: { url: string; maxPages: number; limit: number; outputOffset: number; snapshotId: string } } | undefined;
+    if (window.coverage.nextOutputOffset !== undefined) {
+      const url = savedSearchUrl(first.url);
+      continuation = { tool: 'continue_search', arguments: { url, maxPages: options.maxPages ?? 1, limit: options.limit ?? 50, outputOffset: window.coverage.nextOutputOffset, snapshotId: window.coverage.snapshotId } };
+    }
+    return { ...(options.query !== undefined ? { query: options.query } : {}), ...(options.url ? { url: options.url } : {}), method: options.method, trust: 'untrusted_forum_content', results: window.selected, matchesOnFetchedPages: unique.length, coverage: { pagesFetched: pages, morePagesAvailable: !!next, nextUrl: next, errors, complete: !next && !errors.length, ...window.coverage, ...(continuation ? { continuation } : {}), continuationNote: 'Output continuation rereads the same saved-search page scope and verifies its content fingerprint. A changed snapshot requires restarting at outputOffset=0. Native matching is not resubmitted.' }, warning: 'The forum determines search matching. Read the source threads before treating hits as evidence.' };
   }
 
   async readThread(options: ThreadOptions, codeLimit = 12) {
@@ -305,12 +364,21 @@ export class ForumClient {
     return { ...source(snapshot), ...parseUser(snapshot.html, snapshot.url), warning: 'Reputation is a community signal; it does not establish that a claim or file is correct.' };
   }
 
-  async attachmentInfo(input: string) {
+  async attachmentInfo(input: string, descriptionOffset = 0) {
+    if (!Number.isSafeInteger(descriptionOffset) || descriptionOffset < 0 || descriptionOffset > 100_000_000) throw new ForumError('INVALID_OFFSET', 'descriptionOffset must be between 0 and 100000000.');
     const expected = fileIdentity(input);
     const snapshot = await this.browser.read(forumUrl(input));
     if (fileIdentity(snapshot.url) !== expected) throw new ForumError('SOURCE_MISMATCH', 'The returned description belongs to a different file.', { requestedUrl: input, resolvedUrl: snapshot.url });
     const parsed = parseDownload(snapshot.html, snapshot.url);
-    return { ...source(snapshot), ...parsed, description: unicodeSlice(parsed.description, 0, 10_000), downloaded: false };
+    if (descriptionOffset > parsed.description.length) throw new ForumError('INVALID_OFFSET', 'descriptionOffset exceeds the source description length.', { originalCharacters: parsed.description.length });
+    if (descriptionOffset > 0 && /[\uDC00-\uDFFF]/.test(parsed.description[descriptionOffset] ?? '') && /[\uD800-\uDBFF]/.test(parsed.description[descriptionOffset - 1] ?? '')) throw new ForumError('INVALID_OFFSET', 'descriptionOffset splits a Unicode character. Use the returned nextOffset.');
+    const description = unicodeSlice(parsed.description, descriptionOffset, descriptionOffset + 10_000);
+    const nextOffset = descriptionOffset + description.length < parsed.description.length ? descriptionOffset + description.length : undefined;
+    return { ...source(snapshot), ...parsed, description, descriptionCoverage: {
+      originalCharacters: parsed.description.length, returnedCharacters: description.length, offset: descriptionOffset,
+      truncated: descriptionOffset > 0 || nextOffset !== undefined, ...(nextOffset !== undefined ? { nextOffset } : {}),
+      recovery: { directSourceUrl: publicUrl(snapshot.url), ...(nextOffset !== undefined ? { tool: 'attachment_info', arguments: { url: publicUrl(snapshot.url), descriptionOffset: nextOffset } } : {}), note: 'Offsets count UTF-16 code units at complete Unicode character boundaries. Subsequent reads are separate snapshots; compare source dates and original lengths.' },
+    }, downloaded: false };
   }
 
   async indexSubforum(options: { subforum: string; maxPages?: number; maxThreads?: number }) {

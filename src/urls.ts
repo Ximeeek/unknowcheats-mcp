@@ -33,9 +33,15 @@ export function forumUrl(input: string, base = FORUM_HOME): string {
       throw new ForumError('INVALID_URL', 'This query is outside the forum read allowlist. Session credentials and write actions are not accepted.');
     }
   }
+  const pathIdentity = pathname.match(/^\/forum\/[a-z0-9_-]+\/(\d+)[^/]*\.html$/i)?.[1];
+  if (pathIdentity && (!/^[1-9]\d*$/.test(pathIdentity) || !Number.isSafeInteger(Number(pathIdentity)))) {
+    throw new ForumError('INVALID_URL', 'Rewritten identity coordinates must be positive safe integers.');
+  }
   const pathThread = pathname.match(/\/(\d+)-[^/]+\.html$/i)?.[1];
   if (pathThread && !pathname.includes('/members/') && url.searchParams.has('t') && pathThread !== url.searchParams.get('t')) throw new ForumError('INVALID_URL', 'Thread coordinates disagree.');
   postCoordinate(url);
+  // Identity readers must see the same validated path, including encoded digits.
+  url.pathname = pathname;
   url.hostname = 'www.unknowncheats.me';
   url.hash = '';
   return url.href;
