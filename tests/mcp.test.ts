@@ -5,6 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { SERVER_INSTRUCTIONS } from '../src/instructions.js';
 
 test('real stdio MCP handshake, tool calls, resources and prompts stay protocol-clean', { timeout: 20000 }, async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'uc-stdio-test-'));
@@ -20,6 +21,7 @@ test('real stdio MCP handshake, tool calls, resources and prompts stay protocol-
   transport.stderr?.on('data', data => stderr.push(String(data)));
   try {
     await client.connect(transport);
+    assert.equal(client.getInstructions(), SERVER_INSTRUCTIONS);
     const tools = await client.listTools();
     assert(tools.tools.length >= 19);
     assert(tools.tools.some(tool => tool.name === 'read_thread'));
@@ -39,8 +41,13 @@ test('real stdio MCP handshake, tool calls, resources and prompts stay protocol-
     assert.equal(resources.resources[0]?.uri, 'uc://guide');
     const guide = await client.readResource({ uri: 'uc://guide' });
     assert.match(String(guide.contents[0]?.text), /untrusted evidence/);
+    assert(String(guide.contents[0]?.text).length > SERVER_INSTRUCTIONS.length);
     const prompt = await client.getPrompt({ name: 'research_topic', arguments: { topic: 'ROB RUN' } });
     assert.equal(prompt.messages[0]?.content.type, 'text');
+    if (prompt.messages[0]?.content.type === 'text') {
+      assert(prompt.messages[0].content.text.startsWith(SERVER_INSTRUCTIONS));
+      assert(prompt.messages[0].content.text.endsWith(`${JSON.stringify('ROB RUN')}.`));
+    }
     assert.equal(stderr.join(''), '');
   } finally {
     await client.close();
